@@ -4,6 +4,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Spectre.Console;
+using System.Diagnostics;
 using System.Text;
 using WinApp.Cli.Commands;
 using WinApp.Cli.ExecutionTargets.GuestAgent;
@@ -70,6 +71,9 @@ internal static class Program
 
         if (args.Length > 0 && args[0] == Services.Performance.PerfCaptureWorker.InternalVerb)
         {
+            // On a busy PC, the recorder would otherwise end recordings too late, and Windows could cut off their end.
+            using var recorder = Process.GetCurrentProcess();
+            recorder.PriorityClass = ProcessPriorityClass.High;
             return await Services.Performance.PerfCaptureWorker.RunAsync(args);
         }
 

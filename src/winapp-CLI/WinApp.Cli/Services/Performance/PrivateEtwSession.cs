@@ -136,7 +136,7 @@ internal sealed unsafe class PrivateEtwSession : IDisposable
             }
             if (kernelEvents != default)
             {
-                Check(this.api.RecordStacks(handle, PerfKernelEvents.WithStacks), "TraceSetInformation(stacks)");
+                Check(this.api.RecordStacks(handle, PerfKernelEvents.WithStacks(kernelEvents)), "TraceSetInformation(stacks)");
             }
         }
         catch

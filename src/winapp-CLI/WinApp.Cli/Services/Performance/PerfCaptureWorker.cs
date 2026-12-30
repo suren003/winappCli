@@ -26,6 +26,8 @@ internal sealed class PerfCaptureWorker : IDisposable
     private PrivateEtwSession? session;
     private Process? target;
     private readonly PerfWindowMonitor windowMonitor;
+    // The trace's size at the last ten checks, which are about a second.
+    private readonly Queue<long> traceSizes = new();
     private long deadline;
     // Closes the trace. It fails when Windows refused twice; a new attempt replaces it.
     private Task stopping = Task.CompletedTask;
@@ -415,8 +417,10 @@ internal sealed class PerfCaptureWorker : IDisposable
             capture.Providers = [.. PerfProviders.Elevated(launchSteps == "" ? [] : PerfLaunchSteps.Parse(launchSteps, path), functions)
                 .Where(p => launcher is not null || p.Scope != PerfProviderScope.Launcher)];
         }
-        var activeSession = StartSession(scope, process, functions ? PerfKernelEvents.Functions : default);
+        var activeSession = StartSession(scope, process, options.Waits ? PerfKernelEvents.FunctionsAndWaits
+            : functions ? PerfKernelEvents.Functions : default);
         capture.Stacks = functions ? options.Stacks : null;
+        capture.Waits = options.Waits ? true : null;
         foreach (var provider in capture.Providers)
         {
             capture.ProviderStates.Add(EnableProvider(activeSession, provider, launcher));
@@ -547,16 +551,29 @@ internal sealed class PerfCaptureWorker : IDisposable
 
     /// <summary>
     /// The trace size at which a recording ends. Windows drops what doesn't fit into the maximum size, so this leaves
-    /// room for the events that are still in memory: about two buffers per processor, and what arrives between two
-    /// checks. At the end of a recording of functions, Windows also lists all running programs, threads, and DLLs.
+    /// room for the events that are still in memory, about two buffers per processor, and for what arrives while
+    /// Windows closes the trace, which takes up to a second. At the end of a recording of functions, Windows also
+    /// lists all running programs, threads, and DLLs.
     /// </summary>
-    internal static long SizeLimit(int maxSizeMiB, string mode, string? stacks)
+    /// <param name="growth">What the trace grew by in the last second.</param>
+    internal static long SizeLimit(int maxSizeMiB, string mode, PerfRecordingOptions options, long growth)
     {
         const long MiB = 1024 * 1024;
         var buffers = mode == PerfProfileModes.Elevated
             ? 2L * Environment.ProcessorCount * PrivateEtwSession.SystemBufferKiB * 1024 : 0;
-        var lists = stacks == PerfStackModes.All ? 16 * MiB : 0;
-        return maxSizeMiB * MiB - Math.Min(maxSizeMiB * MiB / 2, buffers + lists + 4 * MiB);
+        var lists = options.Stacks == PerfStackModes.All ? 16 * MiB : 0;
+        return maxSizeMiB * MiB - Math.Min(maxSizeMiB * MiB / 2, buffers + lists + growth + 4 * MiB);
+    }
+
+    private bool IsNearMaximumSize()
+    {
+        var size = Directory.EnumerateFiles(capture.Directory, "trace.etl*").Sum(p => new FileInfo(p).Length);
+        traceSizes.Enqueue(size);
+        if (traceSizes.Count > 10)
+        {
+            traceSizes.Dequeue();
+        }
+        return size >= SizeLimit(capture.MaxSizeMiB, capture.Mode, options, size - traceSizes.Peek());
     }
 
     /// <summary>Ends the recording when it's time to, and completes the capture when its trace is closed.</summary>
@@ -573,8 +590,7 @@ internal sealed class PerfCaptureWorker : IDisposable
             {
                 BeginStop(session is null ? "binding-timeout" : "duration");
             }
-            else if (session is not null && Directory.EnumerateFiles(capture.Directory, "trace.etl*")
-                .Sum(p => new FileInfo(p).Length) >= SizeLimit(capture.MaxSizeMiB, capture.Mode, capture.Stacks))
+            else if (session is not null && IsNearMaximumSize())
             {
                 BeginStop("size-limit");
             }

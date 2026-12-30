@@ -21,7 +21,9 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
    Only when you need to know which C++ or C# functions ran or which DLLs were loaded,
    add `--profile-stacks all` to `run` or `--stacks all` to `perf start`. This also shows
    one UAC prompt and records about 10 MB per second, so record about 10 seconds.
-   Compare times without it.
+   Compare times without it. Only when you need to know why a thread waited, use
+   `--profile-waits` or `--waits` instead: it includes `all`, and records 10 to 60 MB per
+   second for 10 seconds.
 3. Wait for successful recording readiness. Save the returned capture ID.
 4. Mark the beginning with `winapp perf mark <id> --name scenario-start --json`,
    drive a short repeatable scenario with verified UI selectors, wait for its
@@ -73,11 +75,12 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
 
 ## Guardrails
 
-- Record elevated only for startup (`--profile-mode elevated`) or functions
-  (`--profile-stacks all`, `--stacks all`), and tell the user to expect a UAC
-  prompt. If they decline it, do not retry; fall back to the default attach mode and
-  say that early startup may be missing, or that no functions were recorded. Otherwise
-  never elevate, change tracing ACLs, or modify app code to make capture work.
+- Record elevated only for startup (`--profile-mode elevated`), functions
+  (`--profile-stacks all`, `--stacks all`), or waits (`--profile-waits`, `--waits`), and
+  tell the user to expect a UAC prompt. If they decline it, do not retry; fall back to
+  the default attach mode and say that early startup may be missing, or that no functions
+  or waits were recorded. Otherwise never elevate, change tracing ACLs, or modify app
+  code to make capture work.
 - Recording is local only. Do not combine `run --profile` with `--on sandbox`;
   see the guide for the supported launch and recording commands.
 - Readiness is not decoded coverage. Missing events are inconclusive.
@@ -114,7 +117,7 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
   and overlapping runtime suspension is not proof that GC blocked the native UI.
 - Keep raw captures local unless the user has reviewed and authorized sharing them.
   `trace.etl` holds the app's texts, including typed text, and an elevated recording also
-  names other programs that open a window meanwhile. With functions, it also holds the
-  names and command lines of all running programs.
+  names other programs that open a window meanwhile. With functions or waits, it also
+  holds the names and command lines of all running programs.
 - Use the UI automation skill to interact with the app and troubleshooting/debug
   output workflows for crashes; neither replaces performance evidence.

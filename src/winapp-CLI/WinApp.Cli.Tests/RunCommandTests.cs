@@ -489,19 +489,22 @@ public class RunCommandTests : BaseCommandTests
     }
 
     [TestMethod]
-    public async Task RunCommand_ProfileStacksThatWindowsRefuses_FailsBeforeLaunch()
+    [DataRow("--profile-stacks", "all", 30)]
+    [DataRow("--profile-waits", "true", 10)]
+    public async Task RunCommand_ProfileThatWindowsRefuses_FailsBeforeLaunch(string option, string value, int durationSec)
     {
         await CreateTestManifestAsync();
         _fakeEtw.StartResult = winappcli::Windows.Win32.Foundation.WIN32_ERROR.ERROR_NO_SYSTEM_RESOURCES;
         var output = Path.Join(_tempDirectory.FullName, "capture");
 
         var exitCode = await ParseAndInvokeWithCaptureAsync(GetRequiredService<RunCommand>(),
-            [_tempDirectory.FullName, "--profile", output, "--profile-stacks", "all", "--detach", "--json"]);
+            [_tempDirectory.FullName, "--profile", output, option, value, "--detach", "--json"]);
         await _elevatedRecorder!.WaitAsync(TimeSpan.FromSeconds(35), TestContext.CancellationToken);
 
         Assert.AreEqual(1, exitCode);
         Assert.Contains("too many are already running", ParseJsonOutput().GetProperty("Error").GetString()!);
         Assert.AreEqual(1, _fakeEtw.AllowSamplingCalls);
+        Assert.AreEqual(durationSec, PerfCaptureDocument.Load(output).DurationSec);
         Assert.IsEmpty(_fakeAppLauncherService.LaunchCalls);
     }
 

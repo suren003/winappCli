@@ -132,6 +132,8 @@ public class PerfCommandTests : BaseCommandTests
     [DataRow("perf start --app 1 --output unused --mode kernel --json")]
     [DataRow("perf start --app 1 --output unused --stacks kernel --json")]
     [DataRow("perf start --app 1 --output unused --stacks all --mode attach --json")]
+    [DataRow("perf start --app 1 --output unused --waits --mode attach --json")]
+    [DataRow("perf start --app 1 --output unused --waits --stacks none --json")]
     [DataRow("perf unknown --json")]
     [DataRow("perf status not-a-capture --json")]
     [DataRow("perf stop not-a-capture --json")]
@@ -1213,14 +1215,16 @@ public class PerfCommandTests : BaseCommandTests
     }
 
     [TestMethod]
-    [DataRow("--mode elevated", null)]
-    [DataRow("--stacks all", PerfStackModes.All)]
-    public async Task PerfStartRecordsARunningAppAsAdministrator(string option, string? stacks)
+    [DataRow("--mode elevated", null, null, 30)]
+    [DataRow("--stacks all", PerfStackModes.All, null, 30)]
+    [DataRow("--waits", PerfStackModes.All, true, 10)]
+    [DataRow("--waits --duration-sec 20", PerfStackModes.All, true, 20)]
+    public async Task PerfStartRecordsARunningAppAsAdministrator(string options, string? stacks, bool? waits, int durationSec)
     {
         systemQuery.ProcessesById[Environment.ProcessId] = new(Environment.ProcessId, "App", 42, "App");
         var output = Path.Join(_tempDirectory.FullName, "capture");
         var code = await ParseAndInvokeWithCaptureAsync(GetRequiredService<PerfCommand>(),
-            ["start", "--app", $"{Environment.ProcessId}", "--output", output, .. option.Split(' ')]);
+            ["start", "--app", $"{Environment.ProcessId}", "--output", output, .. options.Split(' ')]);
 
         Assert.AreEqual(0, code);
         var capture = PerfCaptureDocument.Load(output);
@@ -1229,6 +1233,8 @@ public class PerfCommandTests : BaseCommandTests
         Assert.AreEqual("recording", capture.State);
         Assert.AreEqual(PerfProfileModes.Elevated, capture.Mode);
         Assert.AreEqual(stacks, capture.Stacks);
+        Assert.AreEqual(waits, capture.Waits);
+        Assert.AreEqual(durationSec, capture.DurationSec);
         Assert.AreEqual("attached; startup not recorded", capture.StartupCoverage);
     }
 
@@ -1304,6 +1310,7 @@ public class PerfCommandTests : BaseCommandTests
     [DataRow("--profile-max-size-mib", "2")]
     [DataRow("--profile-mode", "elevated")]
     [DataRow("--profile-stacks", "all")]
+    [DataRow("--profile-waits", "true")]
     public async Task ProfileSettingsWithoutProfileAreRejected(string option, string value)
     {
         var command = GetRequiredService<RunCommand>();
@@ -1315,6 +1322,8 @@ public class PerfCommandTests : BaseCommandTests
 
     [TestMethod]
     [DataRow("--profile-stacks all --profile-mode attach", "--profile-stacks all needs an elevated recording.")]
+    [DataRow("--profile-waits --profile-mode attach", "--profile-waits needs an elevated recording.")]
+    [DataRow("--profile-waits --profile-stacks none", "--profile-waits needs --profile-stacks all.")]
     public async Task ProfileSettingsThatContradictEachOtherAreRejected(string settings, string message)
     {
         var exit = await ParseAndInvokeWithCaptureAsync(GetRequiredService<RunCommand>(),

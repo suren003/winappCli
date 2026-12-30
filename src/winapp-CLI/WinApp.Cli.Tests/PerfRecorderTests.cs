@@ -28,6 +28,7 @@ public sealed class PerfRecorderTests
     private const uint ProcessFilter = 0x80000004;
     private const uint ExecutableFilter = 0x80000008;
     private const ushort AddedDiagnosticsEvent = 90;
+    private const long MiB = 1024 * 1024;
     private static readonly Guid ShellExecute = new("382b5e24-181e-417f-a8d6-2155f749e724");
     private static readonly Guid WindowShown = new("487d6e37-1b9d-46d3-a8fd-54ce8bdf8a53");
     private static readonly Guid AppLifeCycle = new("ef00584a-2655-462c-bc24-e7de630e7fbf");
@@ -75,7 +76,6 @@ public sealed class PerfRecorderTests
         Assert.AreEqual(1, recorder.Api.StartCalls);
         Assert.AreEqual(1, recorder.Api.AllowSamplingCalls);
         Assert.AreNotEqual(0u, recorder.Api.StartedKernelEvents);
-        Assert.HasCount(1, recorder.Api.StackEvents);
         // Below level 5, .NET leaves the names out of most of its function events.
         foreach (var names in new[] { PerfProviders.Clr, PerfProviders.ClrRundown })
         {
@@ -97,6 +97,20 @@ public sealed class PerfRecorderTests
 
         Assert.AreEqual(0, recorder.Api.StartCalls);
         Assert.AreEqual("failed", PerfCaptureDocument.Load(recorder.Output).State);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task WaitsAreRecordedNextToTheFunctions(bool waits)
+    {
+        await using var recorder = new Recorder(PerfProfileModes.Elevated, options: new(PerfStackModes.All, waits));
+        var capture = await recorder.StartAsync();
+
+        const uint contextSwitchesAndReadyThreads = 0x810;
+        Assert.AreEqual(waits ? true : null, capture.Waits);
+        Assert.AreEqual(waits ? contextSwitchesAndReadyThreads : 0, recorder.Api.StartedKernelEvents & contextSwitchesAndReadyThreads);
+        Assert.HasCount(waits ? 3 : 1, recorder.Api.StackEvents);
     }
 
     [TestMethod]
@@ -138,12 +152,13 @@ public sealed class PerfRecorderTests
     }
 
     [TestMethod]
-    [DataRow(PerfProfileModes.Attach, PerfStackModes.All, 30)]
-    [DataRow(PerfProfileModes.Elevated, "other", 30)]
-    [DataRow(PerfProfileModes.Elevated, PerfStackModes.All, 601)]
-    public async Task OptionsThatDoNotFitTheModeAreRejected(string mode, string stacks, int bindTimeoutSec)
+    [DataRow(PerfProfileModes.Attach, PerfStackModes.All, false, 30)]
+    [DataRow(PerfProfileModes.Elevated, "other", false, 30)]
+    [DataRow(PerfProfileModes.Elevated, PerfStackModes.None, true, 30)]
+    [DataRow(PerfProfileModes.Elevated, PerfStackModes.All, false, 601)]
+    public async Task OptionsThatDoNotFitTheModeAreRejected(string mode, string stacks, bool waits, int bindTimeoutSec)
     {
-        var options = new PerfRecordingOptions(stacks, bindTimeoutSec);
+        var options = new PerfRecordingOptions(stacks, waits, bindTimeoutSec);
         await using var recorder = new Recorder(mode, options: options);
         await Assert.ThrowsAsync<ArgumentException>(recorder.PrepareAsync);
         Assert.IsFalse(Directory.Exists(recorder.Output));
@@ -302,27 +317,46 @@ public sealed class PerfRecorderTests
     }
 
     [TestMethod]
-    [DataRow(PerfProfileModes.Attach, PerfStackModes.None)]
-    [DataRow(PerfProfileModes.Elevated, PerfStackModes.All)]
-    public async Task RecordingEndsShortlyBeforeTheSizeLimit(string mode, string stacks)
+    [DataRow(PerfProfileModes.Attach, PerfStackModes.None, false)]
+    [DataRow(PerfProfileModes.Elevated, PerfStackModes.All, true)]
+    public async Task RecordingEndsShortlyBeforeTheSizeLimit(string mode, string stacks, bool waits)
     {
-        await using var recorder = new Recorder(mode, options: new(stacks));
-        var capture = await recorder.StartAsync();
-        var limit = PerfCaptureWorker.SizeLimit(capture.MaxSizeMiB, mode, stacks);
-        Assert.IsLessThan(capture.MaxSizeMiB * 1024L * 1024, limit);
+        await using var recorder = new Recorder(mode, options: new(stacks, waits));
+        var maximum = (await recorder.StartAsync()).MaxSizeMiB * MiB;
         using (var trace = File.Create(Path.Join(recorder.Output, "trace.etl")))
         {
-            trace.SetLength(limit - 1);
-            await Task.Delay(500);
+            trace.SetLength(maximum / 2 - 1);
+            // The recorder checks the size before it answers. After ten checks, this growth no longer counts.
+            for (var check = 0; check < 10; check++)
+            {
+                Assert.AreEqual("recording", (await recorder.ControlAsync("status")).State);
+            }
+            trace.SetLength(maximum / 2 + MiB);
             Assert.AreEqual("recording", (await recorder.ControlAsync("status")).State);
-            trace.SetLength(limit);
+            // Too close to the maximum for a trace that has grown this much in so short a time.
+            trace.SetLength(maximum - 5 * MiB);
         }
         await recorder.CompleteAsync();
 
-        capture = PerfCaptureDocument.Load(recorder.Output);
+        var capture = PerfCaptureDocument.Load(recorder.Output);
         Assert.AreEqual("size-limit", capture.StopReason);
         Assert.AreEqual("failed", capture.State);
         Assert.AreSequenceEqual(["trace.etl"], capture.TraceFiles);
+    }
+
+    // Real recordings with waits: what the trace grew by in the last second before winapp ended it, and after that.
+    [TestMethod]
+    [DataRow(62, 42)]
+    [DataRow(77, 46)]
+    [DataRow(92, 59)]
+    [DataRow(103, 68)]
+    public void TraceThatGrowsFastLeavesRoomForItsEnd(int growthMiB, int stillArrivedMiB)
+    {
+        var limit = PerfCaptureWorker.SizeLimit(512, PerfProfileModes.Elevated, new(PerfStackModes.All, Waits: true),
+            growthMiB * MiB);
+
+        Assert.IsLessThanOrEqualTo(512 * MiB, limit + stillArrivedMiB * MiB);
+        Assert.IsGreaterThan(256 * MiB, limit, "Most of the maximum size must remain usable.");
     }
 
     [TestMethod]
@@ -640,7 +674,7 @@ public sealed class PerfRecorderTests
 
         public Recorder(string mode, Process? app = null, PerfRecordingOptions? options = null)
         {
-            const int maxSizeMiB = 128;
+            const int maxSizeMiB = 256;
             target = app?.Id ?? Environment.ProcessId;
             Api = new() { StartedHandle = 123, TargetPid = target };
             Output = Path.Join(root.FullName, "capture");

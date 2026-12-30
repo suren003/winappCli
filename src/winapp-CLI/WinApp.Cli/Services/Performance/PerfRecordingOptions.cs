@@ -13,9 +13,10 @@ internal static class PerfStackModes
 
 /// <summary>What a recording does beyond recording the app's own events.</summary>
 /// <param name="Stacks">One of <see cref="PerfStackModes"/>.</param>
+/// <param name="Waits">Also record where threads wait and what wakes them. Needs <see cref="PerfStackModes.All"/>.</param>
 /// <param name="BindTimeoutSec">How long the worker waits for the recording to start before it gives up.</param>
-internal sealed record PerfRecordingOptions(string Stacks = PerfStackModes.None, int BindTimeoutSec = 30)
+internal sealed record PerfRecordingOptions(string Stacks = PerfStackModes.None, bool Waits = false, int BindTimeoutSec = 30)
 {
     public bool IsValid(string mode) => BindTimeoutSec is >= 1 and <= 600 &&
-        (Stacks == PerfStackModes.None || Stacks == PerfStackModes.All && mode == PerfProfileModes.Elevated);
+        (Stacks == PerfStackModes.None && !Waits || Stacks == PerfStackModes.All && mode == PerfProfileModes.Elevated);
 }

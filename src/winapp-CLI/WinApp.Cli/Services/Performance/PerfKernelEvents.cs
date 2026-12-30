@@ -23,10 +23,17 @@ internal static class PerfKernelEvents
         EVENT_TRACE_FLAG.EVENT_TRACE_FLAG_IMAGE_LOAD | EVENT_TRACE_FLAG.EVENT_TRACE_FLAG_MEMORY_HARD_FAULTS |
         EVENT_TRACE_FLAG.EVENT_TRACE_FLAG_PROFILE;
 
-    private static readonly Guid PerfInfo = new("ce1dbfb4-137e-4da6-87b0-3f59aa102cbc");
+    /// <summary>Also when each thread stops and starts to run, and which thread woke it.</summary>
+    public const EVENT_TRACE_FLAG FunctionsAndWaits =
+        Functions | EVENT_TRACE_FLAG.EVENT_TRACE_FLAG_CSWITCH | EVENT_TRACE_FLAG.EVENT_TRACE_FLAG_DISPATCHER;
 
-    /// <summary>The events that are recorded with the functions that led to them.</summary>
-    public static CLASSIC_EVENT_ID[] WithStacks { get; } = [new() { EventGuid = PerfInfo, Type = 46 }];
+    private static readonly CLASSIC_EVENT_ID SampledProfile = new() { EventGuid = new("ce1dbfb4-137e-4da6-87b0-3f59aa102cbc"), Type = 46 };
+    private static readonly CLASSIC_EVENT_ID ContextSwitch = new() { EventGuid = new("3d6fa8d1-fe05-11d0-9dda-00c04fd7ba7c"), Type = 36 };
+    private static readonly CLASSIC_EVENT_ID ReadyThread = ContextSwitch with { Type = 50 };
+
+    /// <summary>Which of the <paramref name="events"/> are recorded with the functions that led to them.</summary>
+    public static CLASSIC_EVENT_ID[] WithStacks(EVENT_TRACE_FLAG events) =>
+        events == FunctionsAndWaits ? [SampledProfile, ContextSwitch, ReadyThread] : [SampledProfile];
 
     /// <summary>Turns on this process's right to record functions. Administrators have it, but switched off.</summary>
     public static unsafe WIN32_ERROR AllowSampling()

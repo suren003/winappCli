@@ -33,6 +33,10 @@ internal partial class RunCommand
         Description = "With --profile: 'none' (default), or 'all' to also record which C++ and C# functions each thread runs, DLL loads, and hard page faults. 'all' turns on --profile-mode elevated. The recording then also holds the names and command lines of all running programs.",
         DefaultValueFactory = _ => PerfStackModes.None,
     }.AcceptOnlyFromAmong(PerfStackModes.None, PerfStackModes.All);
+    public static Option<bool> ProfileWaitsOption { get; } = new("--profile-waits")
+    {
+        Description = "With --profile: also record where threads wait, such as for a lock or for another thread, and what wakes them. Turns on --profile-stacks all, and records 10 seconds unless you set --profile-duration-sec.",
+    };
     public static Option<int> ProfileDurationOption { get; } = new("--profile-duration-sec")
     {
         HelpName = "seconds",
@@ -60,9 +64,10 @@ internal partial class RunCommand
                 if (parseResult.GetResult(ProfileDurationOption) is { Implicit: false } ||
                     parseResult.GetResult(ProfileSizeOption) is { Implicit: false } ||
                     parseResult.GetResult(ProfileModeOption) is { Implicit: false } ||
-                    parseResult.GetResult(ProfileStacksOption) is { Implicit: false })
+                    parseResult.GetResult(ProfileStacksOption) is { Implicit: false } ||
+                    parseResult.GetResult(ProfileWaitsOption) is { Implicit: false })
                 {
-                    return Fail("--profile-duration-sec, --profile-max-size-mib, --profile-mode and --profile-stacks require --profile.", json);
+                    return Fail("--profile-duration-sec, --profile-max-size-mib, --profile-mode, --profile-stacks and --profile-waits require --profile.", json);
                 }
                 return await InvokeCoreAsync(parseResult, cancellationToken);
             }
@@ -84,7 +89,7 @@ internal partial class RunCommand
             PerfRecordingOptions options;
             try
             {
-                (mode, options) = PerfCommand.RecordingOptions(parseResult, ProfileModeOption, ProfileStacksOption);
+                (mode, options) = PerfCommand.RecordingOptions(parseResult, ProfileModeOption, ProfileStacksOption, ProfileWaitsOption);
             }
             catch (ArgumentException ex)
             {
@@ -92,8 +97,8 @@ internal partial class RunCommand
             }
             try
             {
-                profileRun = new(perfCaptureService, directory, duration, size, mode,
-                    parseResult.GetValue(DebugOutputOption), options);
+                profileRun = new(perfCaptureService, directory, PerfCommand.DurationSec(parseResult, ProfileDurationOption, options),
+                    size, mode, parseResult.GetValue(DebugOutputOption), options);
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {

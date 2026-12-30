@@ -75,9 +75,10 @@ If a worker disappears, status reports failure rather than success. A later
 still match. Unknown loss remains unknown after recovery.
 
 `perf start` records without administrator rights. Add `--mode elevated` to record
-window focus changes as well, or
+window focus changes as well,
 [`--stacks all`](#record-functions-dll-loads-and-hard-page-faults) to record
-functions. Windows then shows one administrator approval (UAC) prompt, and the
+functions, or [`--waits`](#record-where-threads-wait) to also record waits. Windows then
+shows one administrator approval (UAC) prompt, and the
 [rules for the output directory](#record-startup-layout) of an elevated recording apply.
 
 The output directory must be empty. Keep it until you no longer need the evidence,
@@ -155,6 +156,25 @@ times between recordings without `all`, and use `all` to find the cause.
 Windows allows only a few recordings of this kind at once, including those of other
 tools such as Windows Performance Recorder. If it refuses, `run` fails before the app
 starts. End another recording and try again.
+
+## Record where threads wait
+
+```powershell
+winapp run . --profile .\traces\startup --profile-waits --detach
+winapp perf start --app MyWinUIApp --waits --output .\traces\scroll
+```
+
+A thread that waits, for example for a lock, a file, or another thread, runs no
+function. With waits, the recording also has every time a thread stopped running: the
+reason, how long it took, and which thread woke it.
+[`--view waits`](winui-profiler-views.md#find-out-what-the-ui-thread-waited-for) shows
+them.
+
+Waits turn on [`all`](#record-functions-dll-loads-and-hard-page-faults), with the same
+prompt and rules. The recording grows by 10 to 60 MB per second, depending on how busy
+the PC is, so it lasts 10 seconds unless you set `--profile-duration-sec` or
+`--duration-sec`. If it ends sooner with stop reason `size-limit`, allow a larger trace
+with `--profile-max-size-mib` or `--max-size-mib`.
 
 ## Analyze the recording
 
@@ -451,9 +471,10 @@ data; inspect `providerStates` and its error. A GC query with no recorded CLR ev
 fails explicitly instead of reporting zero pauses. Native apps may emit no CLR
 events, and older captures cannot gain GC events that were never recorded.
 
-Disk/file I/O, managed lock contention, JIT compilation, CPU scheduling and GPU activity
-are not included. What each thread ran, DLL loads, and hard page faults are recorded only
-[on request](#record-functions-dll-loads-and-hard-page-faults). Physical disk/file
+Disk/file I/O, managed lock contention, JIT compilation and GPU activity are not
+included. What each thread ran, DLL loads, and hard page faults are recorded only
+[on request](#record-functions-dll-loads-and-hard-page-faults), and so are
+[waits](#record-where-threads-wait). Physical disk/file
 tracing requires a separate system-tracing workflow and its permissions. Logical
 network or file-request duration, where separately recorded, also does not by itself
 prove UI blocking.
@@ -554,7 +575,8 @@ composition work, GPU execution, displayed FPS, or input-to-display latency.
   Temporal proximity alone does not prove causation.
 - Independent compositor scrolling may produce little layout activity. Missing
   layout or realization events do not prove smooth scrolling or broken
-  virtualization. Which functions the threads run is recorded only
+  virtualization. Which functions the threads run and
+  [what they wait for](#record-where-threads-wait) is recorded only
   [on request](#record-functions-dll-loads-and-hard-page-faults); see
   [Find the functions that use the CPU](winui-profiler-views.md#find-the-functions-that-use-the-cpu)
   and [Find out what the UI thread waited for](winui-profiler-views.md#find-out-what-the-ui-thread-waited-for).
@@ -592,7 +614,8 @@ CLR GC, DirectComposition, and Reactor
 Elevated recordings add window focus changes and the sources listed in `markers.json`.
 With `--profile-stacks all` or `--stacks all`, Windows also records running functions, DLL
 loads, hard page faults, and starting and ending processes and threads, and .NET
-reports where its functions are in memory.
+reports where its functions are in memory. With `--profile-waits` or `--waits`, Windows
+also records every switch from one thread to another.
 Controls.Debug and EventPipe are not enabled. Where Windows rejects a
 narrower event-ID filter, PID filtering stays enabled and the corresponding
 `providerStates` entry has `eventIdFilterApplied: false`.
@@ -606,8 +629,8 @@ evidence does not read window titles, UI text, or input values.
 A recording without administrator rights holds nothing about other programs. An
 elevated recording also has other running copies of your app, the names of programs
 that show their first window meanwhile, and the process and thread IDs of window
-focus changes. With functions, it also has the names and command lines of all running
-programs.
+focus changes. With functions or waits, it also has the names and command lines of all
+running programs.
 
 Keep captures local and review them before sharing. A filtered query does not
 sanitize the raw files.
