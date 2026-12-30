@@ -21,6 +21,10 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
    To record the launch of an app without its project, use
    `winapp perf start --launch <exe path or app ID> --output <empty-directory> --json`,
    which shows the same prompt. `winapp devtools list --installed --json` lists app IDs.
+   Only when the user wants to measure a launch step of their own app, such as when its
+   data is there, follow
+   [Add your own launch steps](https://github.com/microsoft/WinAppCli/blob/main/docs/guides/winui-performance.md#add-your-own-launch-steps);
+   it needs an event in the app's code.
    Only when you need to know which C++ or C# functions ran or which DLLs were loaded,
    add `--profile-stacks all` to `run` or `--stacks all` to `perf start`. This also shows
    one UAC prompt and records about 10 MB per second, so record about 10 seconds.
@@ -78,9 +82,10 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
 
 ## Guardrails
 
-- Record elevated only for startup (`--profile-mode elevated`, `--launch`), functions
-  (`--profile-stacks all`, `--stacks all`), or waits (`--profile-waits`, `--waits`), and
-  tell the user to expect a UAC prompt. If they decline it, do not retry; fall back to
+- Record elevated only for startup (`--profile-mode elevated`, `--launch`), own launch
+  steps (`--profile-markers`, `--markers`), functions (`--profile-stacks all`,
+  `--stacks all`), or waits (`--profile-waits`, `--waits`), and tell the user to expect a
+  UAC prompt. If they decline it, do not retry; fall back to
   attach mode (the default, or `--mode attach` with `--launch`) and say that early startup
   may be missing, or that no functions or waits were recorded. Otherwise never elevate,
   change tracing ACLs, or modify app code to make capture work.

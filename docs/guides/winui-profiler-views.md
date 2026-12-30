@@ -43,6 +43,8 @@ thread, not CPU time. To see which functions ran, [record them too](#find-the-fu
 
 You don't have the project of the app? Record its launch with
 [`winapp perf start --launch`](winui-performance.md#record-the-launch-of-an-app-without-its-project).
+To also see when your app is ready to use,
+[add your own launch steps](winui-performance.md#add-your-own-launch-steps).
 
 The recorder, its limits, markers, and time ranges are described in
 [Find expensive WinUI parsing, layout, rendering, and GC context](winui-performance.md).

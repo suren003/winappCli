@@ -37,6 +37,11 @@ internal partial class RunCommand
     {
         Description = "With --profile: also record where threads wait, such as for a lock or for another thread, and what wakes them. Turns on --profile-stacks all, and records 10 seconds unless you set --profile-duration-sec.",
     };
+    public static Option<string> ProfileMarkersOption { get; } = new("--profile-markers")
+    {
+        HelpName = "file",
+        Description = "With --profile: record your own launch steps, such as an event that your app writes. Start with a copy of markers.json from an elevated recording, and add your steps. Turns on --profile-mode elevated.",
+    };
     public static Option<int> ProfileDurationOption { get; } = new("--profile-duration-sec")
     {
         HelpName = "seconds",
@@ -65,9 +70,10 @@ internal partial class RunCommand
                     parseResult.GetResult(ProfileSizeOption) is { Implicit: false } ||
                     parseResult.GetResult(ProfileModeOption) is { Implicit: false } ||
                     parseResult.GetResult(ProfileStacksOption) is { Implicit: false } ||
-                    parseResult.GetResult(ProfileWaitsOption) is { Implicit: false })
+                    parseResult.GetResult(ProfileWaitsOption) is { Implicit: false } ||
+                    parseResult.GetResult(ProfileMarkersOption) is not null)
                 {
-                    return Fail("--profile-duration-sec, --profile-max-size-mib, --profile-mode, --profile-stacks and --profile-waits require --profile.", json);
+                    return Fail("--profile-duration-sec, --profile-max-size-mib, --profile-mode, --profile-stacks, --profile-waits and --profile-markers require --profile.", json);
                 }
                 return await InvokeCoreAsync(parseResult, cancellationToken);
             }
@@ -89,7 +95,7 @@ internal partial class RunCommand
             PerfRecordingOptions options;
             try
             {
-                (mode, options) = PerfCommand.RecordingOptions(parseResult, ProfileModeOption, ProfileStacksOption, ProfileWaitsOption);
+                (mode, options) = PerfCommand.RecordingOptions(parseResult, ProfileModeOption, ProfileStacksOption, ProfileWaitsOption, ProfileMarkersOption);
             }
             catch (ArgumentException ex)
             {

@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
 // Licensed under the MIT License.
 
+using System.Text.Json.Serialization;
+
 namespace WinApp.Cli.Services.Performance;
 
 /// <summary>Whose functions a recording shows on the CPU.</summary>
@@ -17,6 +19,14 @@ internal static class PerfStackModes
 /// <param name="BindTimeoutSec">How long the worker waits for the recording to start before it gives up.</param>
 internal sealed record PerfRecordingOptions(string Stacks = PerfStackModes.None, bool Waits = false, int BindTimeoutSec = 30)
 {
+    /// <summary>
+    /// The text of the user's own launch steps file, if there is one. Needs an elevated recording. The worker reads it
+    /// from the capture directory.
+    /// </summary>
+    [JsonIgnore]
+    public string? LaunchSteps { get; init; }
+
     public bool IsValid(string mode) => BindTimeoutSec is >= 1 and <= 600 &&
-        (Stacks == PerfStackModes.None && !Waits || Stacks == PerfStackModes.All && mode == PerfProfileModes.Elevated);
+        (mode == PerfProfileModes.Elevated || Stacks == PerfStackModes.None && LaunchSteps is null) &&
+        (Stacks == PerfStackModes.All || Stacks == PerfStackModes.None && !Waits);
 }

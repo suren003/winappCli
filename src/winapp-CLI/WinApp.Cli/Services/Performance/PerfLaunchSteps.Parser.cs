@@ -20,6 +20,10 @@ internal static partial class PerfLaunchSteps
     /// <summary>Reads a launch steps file. An error says which file and why.</summary>
     public static string Read(string path)
     {
+        if (!File.Exists(path))
+        {
+            throw new ArgumentException($"There is no launch steps file '{path}'.");
+        }
         try
         {
             if (new FileInfo(path).Length > MaximumBytes)

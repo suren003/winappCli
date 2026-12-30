@@ -65,6 +65,7 @@ public class PerfStartLaunchTests : BaseCommandTests
     [DataRow("--app 1 --args x", "--args and --working-directory only work together with --launch.")]
     [DataRow("--app 1 --working-directory {folder}", "--args and --working-directory only work together with --launch.")]
     [DataRow("--launch {exe} --mode attach --stacks all", "--stacks all needs an elevated recording.")]
+    [DataRow("--launch {exe} --markers {exe}", "App.exe, line 1: ")]
     [DataRow("--launch Missing.exe", "There is no file 'Missing.exe'.")]
     [DataRow("--launch Contoso.MyApp_fakefamily!", "There is no file 'Contoso.MyApp_fakefamily!'.")]
     [DataRow("--launch {folder}", "isn't an .exe.")]
@@ -100,6 +101,26 @@ public class PerfStartLaunchTests : BaseCommandTests
         Assert.AreEqual((Exe, "--json", _tempDirectory.FullName), launcher.LaunchExecutableCalls.Single());
         Assert.AreEqual(LaunchStdioMode.Suppress, launcher.LastLaunchStdioMode);
         Assert.StartsWith($"Started App.exe (PID {app.Id}).", TestAnsiConsole.Output);
+    }
+
+    [TestMethod]
+    public async Task OwnLaunchStepsReplaceTheUsualOnes()
+    {
+        const string steps = """
+            {
+              "version": 1,
+              "providers": [ { "name": "Contoso.App" } ],
+              "milestones": [ { "provider": "Contoso.App", "event": "Ready", "label": "Ready" } ], // my step
+            }
+            """;
+        var file = Path.Join(_tempDirectory.FullName, "steps.json");
+        File.WriteAllText(file, steps);
+        Assert.AreEqual(0, await StartAsync("--launch", Exe, "--markers", file));
+
+        Assert.AreEqual(steps, File.ReadAllText(Path.Join(Output, PerfLaunchSteps.FileName)));
+        var usual = PerfLaunchSteps.Parse(PerfLaunchSteps.DefaultText, PerfLaunchSteps.FileName).Select(source => source.Id);
+        Assert.Contains(PerfLaunchSteps.SourceId("Contoso.App"), etw.EnabledProviders);
+        Assert.IsEmpty(etw.EnabledProviders.Intersect(usual));
     }
 
     [TestMethod]

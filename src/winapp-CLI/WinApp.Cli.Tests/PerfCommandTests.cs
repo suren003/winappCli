@@ -1219,12 +1219,16 @@ public class PerfCommandTests : BaseCommandTests
     [DataRow("--stacks all", PerfStackModes.All, null, 30)]
     [DataRow("--waits", PerfStackModes.All, true, 10)]
     [DataRow("--waits --duration-sec 20", PerfStackModes.All, true, 20)]
+    [DataRow("--markers {file}", null, null, 30)]
     public async Task PerfStartRecordsARunningAppAsAdministrator(string options, string? stacks, bool? waits, int durationSec)
     {
         systemQuery.ProcessesById[Environment.ProcessId] = new(Environment.ProcessId, "App", 42, "App");
         var output = Path.Join(_tempDirectory.FullName, "capture");
+        var launchSteps = Path.Join(_tempDirectory.FullName, "steps.json");
+        File.WriteAllText(launchSteps, PerfLaunchSteps.DefaultText);
         var code = await ParseAndInvokeWithCaptureAsync(GetRequiredService<PerfCommand>(),
-            ["start", "--app", $"{Environment.ProcessId}", "--output", output, .. options.Split(' ')]);
+            ["start", "--app", $"{Environment.ProcessId}", "--output", output,
+                .. options.Split(' ').Select(option => option.Replace("{file}", launchSteps, StringComparison.Ordinal))]);
 
         Assert.AreEqual(0, code);
         var capture = PerfCaptureDocument.Load(output);
@@ -1311,6 +1315,7 @@ public class PerfCommandTests : BaseCommandTests
     [DataRow("--profile-mode", "elevated")]
     [DataRow("--profile-stacks", "all")]
     [DataRow("--profile-waits", "true")]
+    [DataRow("--profile-markers", "steps.json")]
     public async Task ProfileSettingsWithoutProfileAreRejected(string option, string value)
     {
         var command = GetRequiredService<RunCommand>();
@@ -1324,7 +1329,9 @@ public class PerfCommandTests : BaseCommandTests
     [DataRow("--profile-stacks all --profile-mode attach", "--profile-stacks all needs an elevated recording.")]
     [DataRow("--profile-waits --profile-mode attach", "--profile-waits needs an elevated recording.")]
     [DataRow("--profile-waits --profile-stacks none", "--profile-waits needs --profile-stacks all.")]
-    public async Task ProfileSettingsThatContradictEachOtherAreRejected(string settings, string message)
+    [DataRow("--profile-markers steps.json --profile-mode attach", "--profile-markers needs an elevated recording.")]
+    [DataRow("--profile-markers steps.json", "There is no launch steps file 'steps.json'.")]
+    public async Task WrongProfileSettingsAreRejected(string settings, string message)
     {
         var exit = await ParseAndInvokeWithCaptureAsync(GetRequiredService<RunCommand>(),
             [".", "--profile", "unused", .. settings.Split(' '), "--json"]);

@@ -179,7 +179,7 @@ Turning Developer Mode off does not remove trusted certificates or already-insta
 [`winapp perf` and `winapp run --profile`](guides/winui-performance.md) write a recording into a folder you choose. It stays on your machine.
 
 - `trace.etl` holds texts from your app, such as labels, item names, and what someone typed into a text box. Check a recording before you share it.
-- `--profile-mode elevated` asks for administrator approval for winapp's recorder only; your app still runs under your account. Such a recording also holds the names of other programs that show their first window meanwhile. The same goes for `perf start` with `--launch` or `--mode elevated`.
+- `--profile-mode elevated` asks for administrator approval for winapp's recorder only; your app still runs under your account. Such a recording also holds the names of other programs that show their first window meanwhile. The same goes for `--profile-markers`, and for `perf start` with `--launch`, `--mode elevated`, or `--markers`.
 - `--profile-stacks all` and `--profile-waits` record the functions that run and what threads wait for. They need this approval too, and so do `--stacks all` and `--waits` of `perf start`. Their recordings also hold the names and command lines of all running programs.
 
 ## WinUI Profiler

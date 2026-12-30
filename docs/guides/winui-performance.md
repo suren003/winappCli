@@ -157,6 +157,55 @@ The other options of `perf start`, such as
 [`--stacks all`](#record-functions-dll-loads-and-hard-page-faults), work as for a running
 app.
 
+## Add your own launch steps
+
+An elevated recording has the steps of a launch up to the first frame, such as when the
+window was shown. To also see when your app is ready to use, write an event at that moment
+and name it in a launch steps file.
+
+In C#, an `EventSource` writes the event:
+
+```csharp
+using System.Diagnostics.Tracing;
+
+[EventSource(Name = "Contoso.App")]
+sealed class AppEvents : EventSource
+{
+    public static readonly AppEvents Log = new();
+    [Event(1)] public void ReadyToInteract() => WriteEvent(1);
+}
+```
+
+Call `AppEvents.Log.ReadyToInteract()` when the app gets there. If the project has
+`<PublishAot>true</PublishAot>`, also add `<EventSourceSupport>true</EventSourceSupport>`;
+otherwise the app writes no events. In C++, use TraceLogging.
+
+For the file, copy `markers.json` from an elevated recording. Its comments explain the
+format. Add the source to `providers`, for C++ with its `guid`, and the step to
+`milestones`:
+
+```json
+{ "name": "Contoso.App" },
+```
+
+```json
+{ "provider": "Contoso.App", "event": "ReadyToInteract", "label": "Ready to interact" },
+```
+
+Then record the launch with your file:
+
+```powershell
+winapp run . --profile .\traces\startup --profile-markers .\steps.json
+# Close the app when it's ready, then list the steps.
+winapp perf analyze .\traces\startup --view launch
+```
+
+With `perf start --launch`, the option is `--markers`. Both options turn on elevated
+recording, with the same [prompt and rules](#record-startup-layout).
+
+Your file replaces winapp's list, so keep the steps that you want to see. winapp checks the
+file before it starts the app.
+
 ## Record functions, DLL loads, and hard page faults
 
 ```powershell
@@ -625,7 +674,8 @@ composition work, GPU execution, displayed FPS, or input-to-display latency.
 `capture.json` records identity, runtime provenance, limits, markers, bounded
 window state transitions, process counter samples, actual ETL filenames, and
 stop/loss information. The standard `trace.etl` files are the raw evidence.
-An elevated recording also keeps `markers.json`, the launch steps it looked for.
+An elevated recording also keeps `markers.json`, the
+[launch steps](#add-your-own-launch-steps) it looked for.
 Windows tools such as WPA or PerfView may need manifests matching the recorded
 WinUI runtime to interpret legacy events.
 

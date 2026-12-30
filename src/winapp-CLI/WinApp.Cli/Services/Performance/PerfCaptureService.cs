@@ -48,7 +48,7 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
         using (new FileStream(Path.Join(output.FullName, ".capture-owner"), FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
         }
-        var launchSteps = mode == PerfProfileModes.Elevated ? PerfLaunchSteps.DefaultText : null;
+        var launchSteps = mode == PerfProfileModes.Elevated ? options.LaunchSteps ?? PerfLaunchSteps.DefaultText : null;
         if (launchSteps is not null)
         {
             AtomicFile.WriteAllText(Path.Join(output.FullName, PerfLaunchSteps.FileName), launchSteps);

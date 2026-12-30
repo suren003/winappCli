@@ -1149,7 +1149,7 @@ public sealed class DevToolsRunTests() : BaseCommandTests(logLevel: Microsoft.Ex
         [
             "--no-restore", // the launch step doesn't build
             "--symbols", // only used with --debug-output, which --watch rejects
-            "--profile-mode", "--profile-stacks", "--profile-waits", "--profile-duration-sec", "--profile-max-size-mib", // only used with --profile, which --watch rejects
+            "--profile-mode", "--profile-stacks", "--profile-waits", "--profile-markers", "--profile-duration-sec", "--profile-max-size-mib", // only used with --profile, which --watch rejects
             "--devtools-sources", // only for a build output folder from 'dotnet run'; --watch needs a project
         ];
         var app = Prepare("project", true);

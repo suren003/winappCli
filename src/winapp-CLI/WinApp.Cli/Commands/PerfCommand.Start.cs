@@ -29,6 +29,7 @@ internal sealed partial class PerfCommand
             DefaultValueFactory = _ => PerfStackModes.None,
         }.AcceptOnlyFromAmong(PerfStackModes.None, PerfStackModes.All);
         var waits = new Option<bool>("--waits") { Description = "Also record where threads wait, such as for a lock or for another thread, and what wakes them. Turns on --stacks all, and records 10 seconds unless you set --duration-sec." };
+        var markers = new Option<string>("--markers") { Description = "Record your own launch steps, such as an event that your app writes. Start with a copy of markers.json from an elevated recording, and add your steps. Turns on --mode elevated.", HelpName = "file" };
         var duration = new Option<int>("--duration-sec") { Description = "Capture duration: 1-300 seconds.", DefaultValueFactory = _ => 30 };
         var size = new Option<int>("--max-size-mib") { Description = "Maximum raw ETL size: 1-1024 MiB.", DefaultValueFactory = _ => 512 };
         start.Options.Add(app);
@@ -39,6 +40,7 @@ internal sealed partial class PerfCommand
         start.Options.Add(mode);
         start.Options.Add(stacks);
         start.Options.Add(waits);
+        start.Options.Add(markers);
         start.Options.Add(duration);
         start.Options.Add(size);
         Configure(start);
@@ -52,7 +54,7 @@ internal sealed partial class PerfCommand
                 {
                     throw new ArgumentException("Use either --app or --launch, not both.");
                 }
-                var (launchMode, launchOptions) = RecordingOptions(parse, mode, stacks, waits, PerfProfileModes.Elevated);
+                var (launchMode, launchOptions) = RecordingOptions(parse, mode, stacks, waits, markers, PerfProfileModes.Elevated);
                 var target = PerfLaunchTarget.Find(appToStart, parse.GetValue(arguments), parse.GetValue(workingDirectory), launcher);
                 var started = await LaunchAsync(target, launcher, new(service, directory, DurationSec(parse, duration, launchOptions),
                     parse.GetValue(size), launchMode, debugger: false, launchOptions), token);
@@ -71,7 +73,7 @@ internal sealed partial class PerfCommand
             }
             var runningApp = parse.GetValue(app) ??
                 throw new ArgumentException("Choose the app to record: --app for a running app, or --launch to start one.");
-            var (recordingMode, options) = RecordingOptions(parse, mode, stacks, waits);
+            var (recordingMode, options) = RecordingOptions(parse, mode, stacks, waits, markers);
             var resolved = await targetResolver.ResolveProcessAsync(runningApp, token);
             using var process = Process.GetProcessById(resolved.ProcessId);
             var identity = PerfProcessIdentity.Read(process);
@@ -111,11 +113,11 @@ internal sealed partial class PerfCommand
     }
 
     /// <summary>
-    /// Reads the recording options of <c>perf start</c> and <c>run --profile</c>. Options that only work together with
-    /// others turn those on.
+    /// Reads the recording options of <c>perf start</c> and <c>run --profile</c>, and checks the launch steps file.
+    /// Options that only work together with others turn those on.
     /// </summary>
     internal static (string Mode, PerfRecordingOptions Options) RecordingOptions(ParseResult parse, Option<string> mode,
-        Option<string> stacks, Option<bool> waits, string defaultMode = PerfProfileModes.Attach)
+        Option<string> stacks, Option<bool> waits, Option<string> markers, string defaultMode = PerfProfileModes.Attach)
     {
         var options = new PerfRecordingOptions(parse.GetRequiredValue(stacks), parse.GetValue(waits));
         if (options.Waits && options.Stacks != PerfStackModes.All)
@@ -126,14 +128,20 @@ internal sealed partial class PerfCommand
             }
             options = options with { Stacks = PerfStackModes.All };
         }
-        if (options.Stacks != PerfStackModes.All)
+        var launchSteps = parse.GetValue(markers);
+        if (options.Stacks != PerfStackModes.All && launchSteps is null)
         {
             return (parse.GetValue(mode) ?? defaultMode, options);
         }
         if (parse.GetResult(mode) is { Implicit: false } && parse.GetValue(mode) != PerfProfileModes.Elevated)
         {
-            var reason = options.Waits ? waits.Name : $"{stacks.Name} all";
+            var reason = options.Waits ? waits.Name : options.Stacks == PerfStackModes.All ? $"{stacks.Name} all" : markers.Name;
             throw new ArgumentException($"{reason} needs an elevated recording. Leave out {mode.Name}, or use {mode.Name} elevated.");
+        }
+        if (launchSteps is not null)
+        {
+            options = options with { LaunchSteps = PerfLaunchSteps.Read(launchSteps) };
+            PerfLaunchSteps.Parse(options.LaunchSteps, launchSteps);
         }
         return (PerfProfileModes.Elevated, options);
     }

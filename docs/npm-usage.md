@@ -147,8 +147,9 @@ For Azure signing, supply `metadataFile` or all of `subscription`,
 `resourceGroup`, `account`, and `profile`, and authenticate non-interactively
 beforehand. See [Azure signing](usage.md#az-sign).
 An elevated performance recording still shows a Windows approval prompt: `run` with
-`profileMode: 'elevated'`, `profileStacks: 'all'`, or `profileWaits: true`, and
-`perfStart` with `launch`, `mode: 'elevated'`, `stacks: 'all'`, or `waits: true`.
+`profileMode: 'elevated'`, `profileStacks: 'all'`, `profileWaits: true`, or
+`profileMarkers`, and `perfStart` with `launch`, `mode: 'elevated'`, `stacks: 'all'`,
+`waits: true`, or `markers`.
 
 ## Cancel a call
 

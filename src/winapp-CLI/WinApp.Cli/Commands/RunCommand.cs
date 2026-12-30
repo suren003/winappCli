@@ -49,7 +49,7 @@ internal partial class RunCommand : Command, IShortDescription, ITargetAwareComm
         ("Package layout",
             [ManifestOption, ExecutableOption, OutputAppXDirectoryOption]),
         ("Debug and profile",
-            [DebugOutputOption, SymbolsOption, DevToolsOption, WatchOption, ProfileOption, ProfileModeOption, ProfileStacksOption, ProfileWaitsOption, ProfileDurationOption, ProfileSizeOption, WinAppRootCommand.JsonOption]),
+            [DebugOutputOption, SymbolsOption, DevToolsOption, WatchOption, ProfileOption, ProfileModeOption, ProfileStacksOption, ProfileWaitsOption, ProfileMarkersOption, ProfileDurationOption, ProfileSizeOption, WinAppRootCommand.JsonOption]),
     ];
 
     public static Argument<FileSystemInfo> InputArgument { get; }
@@ -315,6 +315,7 @@ internal partial class RunCommand : Command, IShortDescription, ITargetAwareComm
         Options.Add(ProfileModeOption);
         Options.Add(ProfileStacksOption);
         Options.Add(ProfileWaitsOption);
+        Options.Add(ProfileMarkersOption);
     }
 
     public partial class Handler(
