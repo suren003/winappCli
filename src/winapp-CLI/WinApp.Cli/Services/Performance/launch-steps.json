@@ -1,0 +1,48 @@
+// The launch steps "winapp perf analyze <capture> --view launch" lists, and the event sources that report them.
+// To record a step of your own, copy this file, add your source and step, and pass the copy with --markers
+// (or --profile-markers with winapp run).
+{
+  "version": 1,
+
+  // The event sources to record in addition to WinUI's own. "name" is enough for an EventSource or TraceLogging
+  // provider; give the "guid" of any other. "level" (1-5, default 5) and "keywords" (default all) are optional.
+  "providers": [
+    { "name": "Microsoft.Windows.AppLifeCycle.UI" },
+    { "name": "Microsoft.Windows.ApplicationModel.DesktopAppx" },
+    { "name": "Microsoft.Windows.ShellExecute", "guid": "382b5e24-181e-417f-a8d6-2155f749e724" },
+    { "name": "Microsoft.Windows.AppLifeCycle", "guid": "ef00584a-2655-462c-bc24-e7de630e7fbf" },
+    { "name": "Win32kTraceLogging", "guid": "487d6e37-1b9d-46d3-a8fd-54ce8bdf8a53", "keywords": "0x400000000000" },
+    // { "name": "Contoso.App" },
+  ],
+
+  // A step is the first "event" of a "provider" above, or of a WinUI source such as Microsoft-Windows-XAML.
+  //   "label"             its name in the list. With "labelFrom": "<field>" instead, every value of that field is a step.
+  //   "where"             only events whose fields have these values, such as { "Page": "Home" }.
+  //   "process"           only for this executable name.
+  //   "from": "launcher"  the event comes from the process that started the app.
+  //   "repeats": true     the app writes the event again after its launch.
+  //   "builtin"           ProcessCreated or FirstFrameDrawn, which need no event source.
+  "milestones": [
+    // Before the app's process exists.
+    { "provider": "Microsoft.Windows.AppLifeCycle.UI", "event": "AppLaunch_UserClick", "label": "User click", "from": "launcher" },
+    { "provider": "Microsoft.Windows.ApplicationModel.DesktopAppx", "event": "TryActivateDesktopAppXApplication/Start", "label": "Activation requested", "from": "launcher" },
+    { "provider": "Microsoft.Windows.ShellExecute", "event": "ShellExecuteExW/Start", "label": "ShellExecute", "from": "launcher" },
+    { "builtin": "ProcessCreated", "label": "Process created" },
+    // WinUI starts, loads the first XAML (usually App.xaml), and creates the window.
+    { "provider": "Microsoft-Windows-XAML", "event": "InitializeCore/Start", "label": "XAML init", "repeats": true },
+    { "provider": "Microsoft-Windows-XAML", "event": "ApplicationLoadComponent/Start", "label": "First XAML load", "repeats": true },
+    { "provider": "Microsoft-Windows-XAML", "event": "CreateWindow/Start", "label": "Window creation", "repeats": true },
+    { "provider": "Microsoft-Windows-XAML", "event": "PutRootVisual/Start", "label": "Root visual set", "repeats": true },
+    { "provider": "Win32kTraceLogging", "event": "FirstMainWindowShownForProcess", "label": "Window shown" },
+    // The first frame.
+    { "provider": "Microsoft-Windows-XAML", "event": "Frame/Start", "label": "First frame start", "repeats": true },
+    { "provider": "Microsoft-Windows-XAML", "event": "Layout/Stop", "label": "First layout done", "repeats": true },
+    { "provider": "Microsoft-Windows-XAML", "event": "RaiseAllLoadedEvents/Stop", "label": "Loaded events", "repeats": true },
+    { "provider": "Microsoft.UI.Xaml", "event": "FirstUiThreadFrameEnd", "label": "First UI thread frame", "repeats": true },
+    { "builtin": "FirstFrameDrawn", "label": "First frame drawn" },
+    // Windows' own launch measures, which only some apps write.
+    { "provider": "Microsoft.Windows.AppLifeCycle", "event": "ModernAppLaunch_UIResponsive/Stop", "label": "UI responsive" },
+    { "provider": "Microsoft.Windows.AppLifeCycle", "event": "ModernAppLaunch_VisibleComplete/Stop", "label": "Visible complete" },
+    // { "provider": "Contoso.App", "event": "ReadyToInteract", "label": "Ready to interact" },
+  ]
+}

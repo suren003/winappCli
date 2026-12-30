@@ -1862,6 +1862,7 @@ and are separate from a project's `winapp.yaml`.
 | Setting | Values | Default | What it does |
 |---|---|---|---|
 | `run.devtools` | `on`, `off`, `headless` | `on` | How `winapp run` starts [DevTools](guides/devtools.md#turn-devtools-on-or-off) for a WinUI project when `--devtools` isn't given. The DevTools window's **Settings** page changes the same setting. |
+| `perf.profiler` | `ask`, `allow`, `off` | `ask` | Whether `winapp perf` may download, build, and run [WinUI Profiler](guides/winui-profiler-views.md#allow-winui-profiler). `ask` asks once before the first use; scripts need `allow`. |
 
 - `winapp config list` shows every setting with its value and whether it is your setting or the default.
 - `winapp config get <key>` shows one setting.
@@ -2426,6 +2427,10 @@ use `--view resources` for their timeline. Use `--view calls --family compositio
 for app-side commit and surface-update timings. Use marker or millisecond bounds for before/after
 comparisons. See the [performance guide](guides/winui-performance.md) for the
 complete start/mark/stop/query workflow and interpretation limits.
+
+Use `--view launch` to find the slowest step of a launch, and `--view explain` to see where
+the time of one frame went. See
+[Explain a slow WinUI launch or frame](guides/winui-profiler-views.md).
 
 ### ui
 

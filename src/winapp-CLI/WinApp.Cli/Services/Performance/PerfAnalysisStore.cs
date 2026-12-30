@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
 // Licensed under the MIT License.
 
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -39,8 +40,11 @@ internal static class PerfAnalysisStore
 {
     private static readonly string[] CacheFiles = ["events.ndjson", "calls.ndjson", "elements.ndjson", "gc.ndjson"];
     private const long MaximumCacheBytes = 256L * 1024 * 1024;
+    private const long MaximumTraceBytes = 1024L * 1024 * 1024;
+    private const long MaximumTotalTraceBytes = MaximumTraceBytes + 2 * 1024 * 1024;
 
-    public static PerfAnalysis Open(string directory, CancellationToken token)
+    /// <param name="wait">How long to wait for another winapp that analyzes the same capture.</param>
+    public static PerfAnalysis Open(string directory, CancellationToken token, TimeSpan wait = default)
     {
         var capture = PerfCaptureDocument.Load(directory);
         if (!capture.Finalized || capture.Target is null || capture.ReadyQpc is null || capture.TraceFiles.Length == 0)
@@ -51,7 +55,7 @@ internal static class PerfAnalysisStore
         {
             throw new InvalidDataException("The capture repeats an ETL file.");
         }
-        using var exclusive = AcquireAnalysisLock(capture.Directory);
+        using var exclusive = AcquireLock(capture.Directory, ".analysis.lock", wait, token);
         var fingerprint = Fingerprint(capture, token);
         var cache = Path.Join(capture.Directory, "analysis");
         var manifestPath = Path.Join(cache, "manifest.json");
@@ -90,22 +94,11 @@ internal static class PerfAnalysisStore
             {
                 // Never delete files that were not created by this cache format.
                 EnsureCacheOnly(cache);
-                var old = cache + "." + Guid.NewGuid().ToString("N") + ".old";
-                Directory.Move(cache, old);
-                try
-                {
-                    Directory.Move(staging, cache);
-                }
-                catch
-                {
-                    Directory.Move(old, cache);
-                    throw;
-                }
-                DeleteCache(old);
             }
-            else
+            var old = cache + "." + Guid.NewGuid().ToString("N") + ".old";
+            if (AtomicFile.ReplaceDirectory(staging, cache, old, token))
             {
-                Directory.Move(staging, cache);
+                DeleteCache(old);
             }
             return new(capture, manifest, cache);
         }
@@ -118,17 +111,33 @@ internal static class PerfAnalysisStore
         }
     }
 
-    private static FileStream AcquireAnalysisLock(string directory)
+    /// <summary>Whether <see cref="Open"/> can read the capture: it has ended, and its trace is there and not too large.</summary>
+    internal static bool CanOpen(PerfCaptureDocument capture)
     {
-        try
+        var files = capture.TraceFiles.Select(file => new FileInfo(Path.Join(capture.Directory, file))).ToArray();
+        return capture.Finalized && files.Length > 0 && files.All(file => file.Exists && file.Length <= MaximumTraceBytes) &&
+            files.Sum(file => file.Length) <= MaximumTotalTraceBytes;
+    }
+
+    internal static FileStream AcquireLock(string directory, string name, TimeSpan wait, CancellationToken token)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (true)
         {
-            return new FileStream(Path.Join(directory, ".analysis.lock"),
-                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        }
-        // Only sharing and lock violations mean another analysis holds the file.
-        catch (IOException ex) when ((ex.HResult & 0xFFFF) is 32 or 33)
-        {
-            throw new IOException("Another winapp perf analyze is using this capture. Retry when it finishes.", ex);
+            try
+            {
+                return new FileStream(Path.Join(directory, name), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            // Only sharing and lock violations mean another analysis holds the file.
+            catch (IOException ex) when ((ex.HResult & 0xFFFF) is 32 or 33)
+            {
+                if (Stopwatch.GetElapsedTime(started) >= wait)
+                {
+                    throw new IOException("Another winapp perf analyze is using this capture. Retry when it finishes.", ex);
+                }
+            }
+            token.WaitHandle.WaitOne(100);
+            token.ThrowIfCancellationRequested();
         }
     }
 
@@ -250,22 +259,7 @@ internal static class PerfAnalysisStore
             }
         }
         manifest.Elements = analyzer.Elements.Count;
-        if (capture.State != "completed")
-        {
-            manifest.IncompleteReasons.Add(capture.Error ?? "The capture did not complete normally.");
-        }
-        if (capture.EventsLost != 0 || capture.BuffersLost != 0 || manifest.ReaderEventsLost != 0)
-        {
-            manifest.IncompleteReasons.Add("Recording events were lost, or the recorder could not confirm whether any were lost.");
-        }
-        if (capture.TargetExited)
-        {
-            manifest.IncompleteReasons.Add("The app closed before recording finished, so its final events may be missing. Stop recording before closing the app.");
-        }
-        if (capture.Runtime is null && capture.Providers.Any(p => p.Id == PerfProviders.Xaml))
-        {
-            manifest.IncompleteReasons.Add("The app's WinUI runtime version could not be identified.");
-        }
+        manifest.IncompleteReasons.AddRange(IncompleteReasons(capture, manifest.ReaderEventsLost));
         manifest.CaptureReasons.AddRange(manifest.IncompleteReasons);
         if (coverageDecodeErrors > 0)
         {
@@ -276,6 +270,27 @@ internal static class PerfAnalysisStore
             manifest.IncompleteReasons.Add("Some CLR collection/suspension boundaries are incomplete.");
         }
         return manifest;
+    }
+
+    /// <summary>Why the recording itself, before anything reads it, can miss events.</summary>
+    internal static IEnumerable<string> IncompleteReasons(PerfCaptureDocument capture, long eventsLostWhileReading)
+    {
+        if (capture.State != "completed")
+        {
+            yield return capture.Error ?? "The capture did not complete normally.";
+        }
+        if (capture.EventsLost != 0 || capture.BuffersLost != 0 || eventsLostWhileReading != 0)
+        {
+            yield return "Recording events were lost, or the recorder could not confirm whether any were lost.";
+        }
+        if (capture.TargetExited)
+        {
+            yield return "The app closed before recording finished, so its final events may be missing. Stop recording before closing the app.";
+        }
+        if (capture.Runtime is null && capture.Providers.Any(p => p.Id == PerfProviders.Xaml))
+        {
+            yield return "The app's WinUI runtime version could not be identified.";
+        }
     }
 
     public static IEnumerable<T> Read<T>(PerfAnalysis analysis, string file, JsonTypeInfo<T> type)
@@ -320,9 +335,9 @@ internal static class PerfAnalysisStore
         {
             token.ThrowIfCancellationRequested();
             var path = Path.Join(capture.Directory, file);
-            CheckRegularFile(path, 1024L * 1024 * 1024);
+            CheckRegularFile(path, MaximumTraceBytes);
             total += new FileInfo(path).Length;
-            if (total > 1024L * 1024 * 1024 + 2 * 1024 * 1024)
+            if (total > MaximumTotalTraceBytes)
             {
                 throw new InvalidDataException("Capture ETL files exceed the one-GiB input limit.");
             }
@@ -338,7 +353,7 @@ internal static class PerfAnalysisStore
         return Convert.ToHexString(SHA256.HashData(file));
     }
 
-    private static void CheckRegularFile(string path, long maxBytes)
+    internal static void CheckRegularFile(string path, long maxBytes)
     {
         var file = new FileInfo(path);
         if (!file.Exists || file.Length > maxBytes ||

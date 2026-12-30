@@ -174,6 +174,16 @@ Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModel
 
 Turning Developer Mode off does not remove trusted certificates or already-installed packages — see [Removing a trusted certificate](#removing-a-trusted-certificate).
 
+## WinUI Profiler
+
+Some [`winapp perf`](guides/winui-profiler-views.md) commands need WinUI Profiler, which has no signed release yet. After you allow it, winapp builds it on your machine:
+
+- It downloads the `tools/WinUIProfiler` folder of one fixed commit of [microsoft/microsoft-ui-xaml](https://github.com/microsoft/microsoft-ui-xaml), and the build restores its NuGet packages. Each winapp version has its own commit, so a later change in that repository doesn't reach you until you update winapp.
+- The result stays in `.winapp\tools\WinUIProfiler` in your user profile. winapp runs it under your account and never asks for administrator rights for it.
+- Nothing is installed, and no other program uses it. To remove it, delete that folder.
+
+winapp doesn't build or run it without your answer. `winapp config set perf.profiler off` turns it off for good, also for scripts.
+
 ## Signing for production
 
 A development certificate only works for people who have explicitly trusted it. To distribute your app, sign it with an identity that Windows already trusts.

@@ -169,4 +169,49 @@ public class AtomicFileTests
         Assert.ThrowsExactly<UnauthorizedAccessException>(() => AtomicFile.WriteAllText(dest, "new"));
         Assert.AreEqual(0, Directory.GetFiles(_tempDir, "*.tmp").Length, "A failed publish must not leave its temp file.");
     }
+
+    [TestMethod]
+    public async Task MoveDirectory_WhileAFileInItIsOpen_MovesOnceItIsClosed()
+    {
+        var source = Directory.CreateDirectory(TestPaths.Under(_tempDir, "new")).FullName;
+        var destination = TestPaths.Under(_tempDir, "final");
+        var file = Path.Join(source, "tool.exe");
+        await File.WriteAllTextAsync(file, "tool");
+        using var scanner = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var refusals = 0;
+
+        AtomicFile.MoveDirectory(source, destination, CancellationToken.None, onRenameRefused: () =>
+        {
+            refusals++;
+            scanner.Dispose();
+        });
+
+        Assert.AreEqual(1, refusals);
+        Assert.AreEqual("tool", await File.ReadAllTextAsync(Path.Join(destination, "tool.exe")));
+        Assert.IsFalse(Directory.Exists(source));
+    }
+
+    [TestMethod]
+    public void MoveDirectory_ToAFolderThatExists_FailsAtOnce()
+    {
+        var source = Directory.CreateDirectory(TestPaths.Under(_tempDir, "new")).FullName;
+        var destination = Directory.CreateDirectory(TestPaths.Under(_tempDir, "final")).FullName;
+
+        Assert.ThrowsExactly<IOException>(() => AtomicFile.MoveDirectory(source, destination,
+            CancellationToken.None, onRenameRefused: () => Assert.Fail("Waiting can't help here.")));
+        Assert.IsTrue(Directory.Exists(source));
+    }
+
+    [TestMethod]
+    public async Task ReplaceDirectory_WhenTheNewFolderCannotBeMoved_BringsTheOldOneBack()
+    {
+        var destination = Directory.CreateDirectory(TestPaths.Under(_tempDir, "final")).FullName;
+        await File.WriteAllTextAsync(Path.Join(destination, "old.txt"), "old");
+
+        Assert.ThrowsExactly<DirectoryNotFoundException>(() => AtomicFile.ReplaceDirectory(TestPaths.Under(_tempDir, "missing"),
+            destination, TestPaths.Under(_tempDir, "previous"), CancellationToken.None));
+
+        Assert.AreEqual("old", await File.ReadAllTextAsync(Path.Join(destination, "old.txt")));
+        Assert.IsFalse(Directory.Exists(TestPaths.Under(_tempDir, "previous")));
+    }
 }

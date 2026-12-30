@@ -75,6 +75,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The launch steps perf records and lists, unless the user passes a file of their own. -->
+    <EmbeddedResource Include="Services\Performance\launch-steps.json" LogicalName="launch-steps.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- find-ui curated enrichment (tags/keywords) + core patterns. -->
     <EmbeddedResource Include="Services\Controls\Data\core-patterns.json" LogicalName="core-patterns.json" />
     <EmbeddedResource Include="Services\Controls\Data\gallery-tags.json" LogicalName="gallery-tags.json" />

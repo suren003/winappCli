@@ -22,6 +22,9 @@ internal static class AtomicFile
     /// <summary>How long a publishing rename keeps retrying while a reader holds the destination open.</summary>
     internal static readonly TimeSpan ReplaceRetryWindow = TimeSpan.FromSeconds(2);
 
+    // A virus scanner can take seconds for the programs in a folder that was just built.
+    private static readonly TimeSpan MoveDirectoryRetryWindow = TimeSpan.FromSeconds(10);
+
     /// <summary>Writes <paramref name="bytes"/> to <paramref name="destinationPath"/> atomically.</summary>
     public static async Task WriteAllBytesAsync(string destinationPath, byte[] bytes, CancellationToken cancellationToken)
     {
@@ -94,6 +97,56 @@ internal static class AtomicFile
 
     /// <summary>Deletes a staged temp file that will not be published. Best effort.</summary>
     public static void DiscardStaged(string stagedPath) => TryDeleteLeftoverTemp(stagedPath);
+
+    /// <summary>
+    /// Moves a finished folder to a path that doesn't exist yet. Windows refuses to rename a folder while a file in it is
+    /// open, for example because a virus scanner still reads what was just written, so that is retried for a while.
+    /// </summary>
+    public static void MoveDirectory(string sourcePath, string destinationPath, CancellationToken cancellationToken,
+        Action? onRenameRefused = null)
+    {
+        var deadline = Environment.TickCount64 + (long)MoveDirectoryRetryWindow.TotalMilliseconds;
+        while (true)
+        {
+            try
+            {
+                Directory.Move(sourcePath, destinationPath);
+                return;
+            }
+            // Unlike File.Move, Directory.Move reports "access denied" as an IOException.
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 5 or 32 or 33 && Environment.TickCount64 < deadline)
+            {
+                onRenameRefused?.Invoke();
+                cancellationToken.WaitHandle.WaitOne(50);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Moves a finished folder to <paramref name="destinationPath"/>. A folder that is already there is moved to
+    /// <paramref name="previousPath"/> first, and comes back if the new one can't be moved.
+    /// </summary>
+    /// <returns>Whether there was a folder, which the caller now finds at <paramref name="previousPath"/>.</returns>
+    public static bool ReplaceDirectory(string sourcePath, string destinationPath, string previousPath, CancellationToken cancellationToken)
+    {
+        if (!Directory.Exists(destinationPath))
+        {
+            MoveDirectory(sourcePath, destinationPath, cancellationToken);
+            return false;
+        }
+        MoveDirectory(destinationPath, previousPath, cancellationToken);
+        try
+        {
+            MoveDirectory(sourcePath, destinationPath, cancellationToken);
+        }
+        catch
+        {
+            MoveDirectory(previousPath, destinationPath, CancellationToken.None);
+            throw;
+        }
+        return true;
+    }
 
     private static void ReplaceWithRetry(string sourcePath, string destinationPath, Action? onRenameRefused = null)
     {

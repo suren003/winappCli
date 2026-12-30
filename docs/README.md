@@ -149,6 +149,7 @@ Additional guides:
 - [Sparse packaging](guides/sparse.md): give an unpackaged app package identity with an identity-only (sparse) MSIX and external content
 - [Shell Completion](guides/shell-completion.md): enable tab completion for commands, options, and values in PowerShell, bash, zsh, and fish
 - [DevTools](guides/devtools.md): inspect a running WinUI 3 app, try live property changes, and leave comments for an agent ([advanced](guides/devtools-advanced.md), [Reactor apps](guides/devtools-reactor.md))
+- [WinUI performance](guides/winui-performance.md): record a running or starting WinUI app and find slow layout, scrolling, and frames ([explain a slow launch or frame](guides/winui-profiler-views.md))
 - [Security guidance](security.md): what development certificates and Developer Mode change on your machine, how to handle `devcert.pfx`, and how to sign for production
 
 ## Commands overview

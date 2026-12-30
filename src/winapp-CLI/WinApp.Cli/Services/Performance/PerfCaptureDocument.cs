@@ -27,6 +27,11 @@ internal sealed record PerfProcessIdentity(int Pid, DateTime CreationUtc)
 internal sealed record PerfMarker(string Name, [property: JsonNumberHandling(JsonNumberHandling.WriteAsString |
     JsonNumberHandling.AllowReadingFromString)] long Qpc);
 
+/// <summary>A snapshot in the capture's <c>snapshots</c> folder, with the time it took from start to end.</summary>
+internal sealed record PerfSnapshotNote(string Name, string File,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowReadingFromString)] long StartQpc,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowReadingFromString)] long EndQpc);
+
 internal sealed record PerfProvider(Guid Id, string Name, string Keywords, byte Level, ushort[]? EventIds = null,
     bool Optional = false);
 internal sealed record PerfProviderState(Guid Id, string State, bool? EventIdFilterApplied, string? Error = null);
@@ -54,6 +59,14 @@ internal sealed class PerfCaptureDocument
     public DateTime? StoppedUtc { get; set; }
     public PerfProcessIdentity? Target { get; set; }
     public PerfProcessIdentity? Worker { get; set; }
+    /// <summary>The winapp process that started the app. Null when the app was already running.</summary>
+    public PerfProcessIdentity? Launcher { get; set; }
+    /// <summary>"all" when CPU functions, DLL loads and hard page faults were recorded. Null when they were not.</summary>
+    public string? Stacks { get; set; }
+    /// <summary>True when thread waits were recorded. Null when they were not.</summary>
+    public bool? Waits { get; set; }
+    /// <summary>The snapshots of the app's element tree taken during the recording.</summary>
+    public List<PerfSnapshotNote>? Snapshots { get; set; }
     public PerfRuntime? Runtime { get; set; }
     public List<PerfRuntime> ManagedRuntimes { get; set; } = [];
     public string? RuntimeProbeError { get; set; }
@@ -117,7 +130,7 @@ internal sealed class PerfCaptureDocument
     }
 }
 
-internal static class PerfProviders
+internal static partial class PerfProviders
 {
     public static readonly Guid Xaml = new("531A35AB-63CE-4BCF-AA98-F88C7A89E455");
     public static readonly Guid Diagnostics = new("59E7A714-73A4-4147-B47E-0957048C75C4");

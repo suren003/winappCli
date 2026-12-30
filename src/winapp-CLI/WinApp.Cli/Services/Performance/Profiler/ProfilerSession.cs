@@ -1,0 +1,457 @@
+// Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
+// Licensed under the MIT License.
+
+using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+using WinApp.Cli.Helpers;
+
+namespace WinApp.Cli.Services.Performance.Profiler;
+
+/// <summary>What the session in a capture's <c>profiler</c> folder was made from.</summary>
+internal sealed class ProfilerManifest
+{
+    public int SchemaVersion { get; init; } = 1;
+    public required string CaptureId { get; init; }
+    /// <summary><see cref="ProfilerInstallation.Identity"/> of the profiler that read the trace.</summary>
+    public required string Profiler { get; init; }
+    public required string Trace { get; init; }
+    public required long TraceBytes { get; init; }
+    public required DateTime TraceWrittenUtc { get; init; }
+    public required string LaunchStepsHash { get; init; }
+    public ProfilerSessionInfo? Session { get; init; }
+
+    public bool SameSource(ProfilerManifest other) => SchemaVersion == other.SchemaVersion && CaptureId == other.CaptureId &&
+        Profiler == other.Profiler && string.Equals(Trace, other.Trace, StringComparison.OrdinalIgnoreCase) &&
+        TraceBytes == other.TraceBytes && TraceWrittenUtc == other.TraceWrittenUtc && LaunchStepsHash == other.LaunchStepsHash;
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(ProfilerManifest))]
+[JsonSerializable(typeof(FrameIds))]
+internal sealed partial class ProfilerFilesContext : JsonSerializerContext;
+
+/// <summary>
+/// Reads a capture's trace into a session file with WinUI Profiler and keeps it, with the answers asked of it, in the
+/// capture's <c>profiler</c> folder. The existing views and their <c>analysis</c> folder don't depend on it.
+/// </summary>
+internal sealed class ProfilerSessions(ProfilerTool tool, PerfCaptureService captures)
+{
+    internal const string FolderName = "profiler";
+    internal const string SessionFileName = "session.sqlite";
+
+    // The profiler drops the oldest events beyond its limit. A trace of 1 GiB, the largest winapp records, stays far below it.
+    private const int SessionLimitMegabytes = 4000;
+
+    /// <summary>How long to wait for another winapp that reads the same recording.</summary>
+    internal static readonly TimeSpan LockTimeout = TimeSpan.FromMinutes(5);
+
+
+    /// <param name="withFrameIds">Whether the caller needs winapp's own frame IDs, which its own analysis assigns.</param>
+    public async Task<ProfilerSession> OpenAsync(PerfCaptureDocument capture, bool withFrameIds, bool json, CancellationToken token)
+    {
+        if (!capture.Finalized && capture.State != "recording")
+        {
+            throw new InvalidOperationException($"The recording is {capture.State}. Retry when it is recording or has ended.");
+        }
+        var profiler = await tool.LocateAsync(ProfilerParts.Reader, json, token);
+        if (!capture.Finalized)
+        {
+            var flushed = await captures.ControlAsync(capture.Id, "flush", null, token);
+            flushed.Directory = capture.Directory;
+            capture = flushed;
+        }
+        if (capture.Target is null || capture.ReadyQpc is null)
+        {
+            throw new InvalidDataException("The recording never reached the app, so there is nothing to analyze. " + capture.Error);
+        }
+        // Both read the whole trace, so they run at the same time.
+        var analysis = withFrameIds && PerfAnalysisStore.CanOpen(capture) &&
+            !File.Exists(Path.Join(capture.Directory, FolderName, FrameIds.FileName))
+                ? Task.Run(() => PerfAnalysisStore.Open(capture.Directory, token, LockTimeout), token)
+                : null;
+        try
+        {
+            return capture.Finalized
+                ? await OpenFinishedAsync(capture, profiler, analysis, json, token)
+                : await OpenRunningAsync(capture, profiler, json, token);
+        }
+        catch
+        {
+            if (analysis is not null)
+            {
+                await ((Task)analysis).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+            throw;
+        }
+    }
+
+    private async Task<ProfilerSession> OpenFinishedAsync(PerfCaptureDocument capture, ProfilerInstallation profiler,
+        Task<PerfAnalysis>? analysis, bool json, CancellationToken token)
+    {
+        var folder = Path.Join(capture.Directory, FolderName);
+        using var exclusive = PerfAnalysisStore.AcquireLock(capture.Directory, ".profiler.lock", LockTimeout, token);
+        var existing = ReadManifest(folder);
+        if (OnlyTrace(capture, capture.TraceFiles) is not { } trace)
+        {
+            // Someone shared the recording without its trace, or it was imported from a session file.
+            return existing?.Session is { } kept
+                ? new(tool, profiler, capture, folder, kept, analysis, json)
+                : throw new InvalidDataException("The capture has no trace.etl, and no finished session in its profiler folder to use instead.");
+        }
+        var launchSteps = LaunchSteps(capture.Directory);
+        var file = new FileInfo(trace);
+        var source = new ProfilerManifest
+        {
+            CaptureId = capture.Id,
+            Profiler = profiler.Identity,
+            Trace = file.FullName,
+            TraceBytes = file.Length,
+            TraceWrittenUtc = file.LastWriteTimeUtc,
+            LaunchStepsHash = Convert.ToHexString(SHA256.HashData(launchSteps)),
+        };
+        if (existing?.Session is { } current && existing.SameSource(source))
+        {
+            return new(tool, profiler, capture, folder, current, analysis, json);
+        }
+        if (Directory.Exists(folder))
+        {
+            EnsureOwnFilesOnly(folder);
+        }
+        var staging = $"{folder}.{Guid.NewGuid():N}.tmp";
+        Directory.CreateDirectory(staging);
+        try
+        {
+            var session = await ReadTraceAsync(capture, profiler, trace, staging, launchSteps, json, token);
+            var manifest = new ProfilerManifest
+            {
+                CaptureId = source.CaptureId,
+                Profiler = source.Profiler,
+                Trace = source.Trace,
+                TraceBytes = source.TraceBytes,
+                TraceWrittenUtc = source.TraceWrittenUtc,
+                LaunchStepsHash = source.LaunchStepsHash,
+                Session = session,
+            };
+            await File.WriteAllTextAsync(Path.Join(staging, "manifest.json"),
+                JsonSerializer.Serialize(manifest, ProfilerFilesContext.Default.ProfilerManifest), token);
+            var old = $"{folder}.{Guid.NewGuid():N}.old";
+            if (AtomicFile.ReplaceDirectory(staging, folder, old, token))
+            {
+                DeleteOwnFolder(old);
+            }
+            return new(tool, profiler, capture, folder, session, analysis, json);
+        }
+        finally
+        {
+            DeleteOwnFolder(staging);
+        }
+    }
+
+    /// <summary>Reads a copy of what is recorded so far. Nothing of it is kept, because the next question has more to read.</summary>
+    private async Task<ProfilerSession> OpenRunningAsync(PerfCaptureDocument capture, ProfilerInstallation profiler, bool json,
+        CancellationToken token)
+    {
+        var files = Directory.GetFiles(capture.Directory, "trace.etl*").Select(path => Path.GetFileName(path)!);
+        var trace = OnlyTrace(capture, files) ?? throw new InvalidDataException("The recording has not written any events yet. Retry in a moment.");
+        var folder = Directory.CreateTempSubdirectory("winapp-perf-").FullName;
+        try
+        {
+            var copy = Path.Join(folder, "trace.etl");
+            File.Copy(trace, copy);
+            var session = await ReadTraceAsync(capture, profiler, copy, folder, LaunchSteps(capture.Directory), json, token);
+            return new(tool, profiler, capture, folder, session, null, json);
+        }
+        catch
+        {
+            ProfilerSession.DeleteTemporary(folder);
+            throw;
+        }
+    }
+
+    private async Task<ProfilerSessionInfo> ReadTraceAsync(PerfCaptureDocument capture, ProfilerInstallation profiler, string trace,
+        string folder, byte[] launchSteps, bool json, CancellationToken token)
+    {
+        var markers = Path.Join(folder, PerfLaunchSteps.FileName);
+        await File.WriteAllBytesAsync(markers, launchSteps, token);
+        List<string> arguments =
+        [
+            "record", trace,
+            "--pid", capture.Target!.Pid.ToString(CultureInfo.InvariantCulture),
+            "--creation-time", capture.Target.CreationUtc.ToFileTimeUtc().ToString(CultureInfo.InvariantCulture),
+            "--markers", markers,
+            "--limit-mb", SessionLimitMegabytes.ToString(CultureInfo.InvariantCulture),
+            "--out", Path.Join(folder, SessionFileName),
+            "--json",
+        ];
+        if (capture.Launcher is { } launcher)
+        {
+            arguments.AddRange(["--launcher", launcher.Pid.ToString(CultureInfo.InvariantCulture)]);
+        }
+        if (!json)
+        {
+            await Console.Error.WriteLineAsync(capture.Finalized
+                ? "Reading the recording for the first time..."
+                : "Reading what is recorded so far...");
+        }
+        return ProfilerSession.Parse(await tool.RunAsync(profiler, arguments, json, token), ProfilerAnswersContext.Default.RecordAnswer).Session;
+    }
+
+    /// <summary>The launch steps the recording asked for. A recording made before winapp kept them has the built-in ones.</summary>
+    private static byte[] LaunchSteps(string directory)
+    {
+        var own = Path.Join(directory, PerfLaunchSteps.FileName);
+        if (!File.Exists(own))
+        {
+            return Encoding.UTF8.GetBytes(PerfLaunchSteps.DefaultText);
+        }
+        PerfAnalysisStore.CheckRegularFile(own, 1024 * 1024);
+        return File.ReadAllBytes(own);
+    }
+
+    private static string? OnlyTrace(PerfCaptureDocument capture, IEnumerable<string> names)
+    {
+        var files = names.Select(name => Path.Join(capture.Directory, name)).Where(File.Exists).ToArray();
+        if (files.Length > 1)
+        {
+            throw new InvalidDataException("This recording has several trace files. WinUI Profiler can read only one, so this view isn't available for it.");
+        }
+        if (files.Length == 0)
+        {
+            return null;
+        }
+        PerfAnalysisStore.CheckRegularFile(files[0], long.MaxValue);
+        return files[0];
+    }
+
+    private static ProfilerManifest? ReadManifest(string folder)
+    {
+        var path = Path.Join(folder, "manifest.json");
+        if (!File.Exists(path) || !File.Exists(Path.Join(folder, SessionFileName)))
+        {
+            return null;
+        }
+        EnsureOwnFilesOnly(folder);
+        PerfAnalysisStore.CheckRegularFile(path, 262144);
+        try
+        {
+            var manifest = JsonSerializer.Deserialize(File.ReadAllText(path), ProfilerFilesContext.Default.ProfilerManifest);
+            return manifest is { SchemaVersion: 1 } ? manifest : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+
+    private static void DeleteOwnFolder(string folder)
+    {
+        if (!Directory.Exists(folder))
+        {
+            return;
+        }
+        EnsureOwnFilesOnly(folder);
+        try
+        {
+            Directory.Delete(folder, true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The answer doesn't depend on it, and its name says that it is a leftover.
+        }
+    }
+
+    /// <summary>winapp never replaces or deletes a folder with files it didn't write.</summary>
+    private static void EnsureOwnFilesOnly(string folder)
+    {
+        if (PathSafety.IsReparsePoint(folder))
+        {
+            throw new IOException("The profiler folder of a capture cannot be a junction, symbolic link, or network path.");
+        }
+        if (Directory.EnumerateDirectories(folder).Any() || Directory.EnumerateFiles(folder).Any(path => !IsOwnFile(Path.GetFileName(path))))
+        {
+            throw new IOException("The profiler folder of the capture contains files that winapp didn't write. Move them away and retry.");
+        }
+    }
+
+    private static bool IsOwnFile(string name) => name.StartsWith(SessionFileName, StringComparison.Ordinal) ||
+        name.EndsWith(".json", StringComparison.Ordinal) ||
+        name.EndsWith(".tmp", StringComparison.Ordinal) && name.Contains(".json.", StringComparison.Ordinal);
+}
+
+/// <summary>
+/// A recording as WinUI Profiler read it. Times in its answers count from the session's start; <see cref="ToCapture"/>
+/// gives the times of winapp's other views, where 0 is the moment the recording was ready.
+/// </summary>
+internal sealed class ProfilerSession : IAsyncDisposable
+{
+    private readonly ProfilerTool _tool;
+    private readonly ProfilerInstallation _profiler;
+    private readonly string _folder;
+    private readonly bool _json;
+    private readonly double _offsetMs;
+    private readonly Task<PerfAnalysis>? _analysis;
+
+    internal ProfilerSession(ProfilerTool tool, ProfilerInstallation profiler, PerfCaptureDocument capture, string folder,
+        ProfilerSessionInfo info, Task<PerfAnalysis>? analysis, bool json)
+    {
+        if (info.StartQpc is not { } start || info.QpcFrequency is not { } frequency)
+        {
+            throw new ProfilerException(ProfilerException.Unavailable,
+                "The WinUI Profiler that read this recording is too old for this winapp version, because it doesn't say when the recording starts.");
+        }
+        if (frequency != capture.Frequency)
+        {
+            throw new InvalidDataException("ETL clock frequency does not match capture calibration.");
+        }
+        (_tool, _profiler, _folder, _json, _analysis) = (tool, profiler, folder, json, analysis);
+        var ready = capture.ReadyQpc!.Value;
+        _offsetMs = (start - ready) * 1000.0 / frequency;
+        Capture = capture;
+        Info = info;
+        Coverage = CreateCoverage();
+        var end = capture.StopQpc ?? (StillRecording ? Stopwatch.GetTimestamp() : ready + capture.DurationSec * frequency);
+        Whole = new(Math.Min(0, _offsetMs), (end - ready) * 1000.0 / frequency);
+    }
+
+    public PerfCaptureDocument Capture { get; }
+
+    public ProfilerSessionInfo Info { get; }
+
+    public PerfCoverage Coverage { get; }
+
+    public bool StillRecording => !Capture.Finalized;
+
+    public string LaunchStepsPath => Path.Join(_folder, PerfLaunchSteps.FileName);
+
+    public double ToCapture(double sessionMs) => sessionMs + _offsetMs;
+
+    public double ToSession(double captureMs) => captureMs - _offsetMs;
+
+    /// <summary>The whole recording, on the clock of winapp's other views.</summary>
+    public PerfRange Whole { get; }
+
+    /// <summary>winapp's own analysis of the same recording, or null when it can't read the trace.</summary>
+    public async Task<PerfAnalysis?> AnalysisAsync(CancellationToken token) => _analysis is not null
+        ? await _analysis
+        : PerfAnalysisStore.CanOpen(Capture)
+            ? await Task.Run(() => PerfAnalysisStore.Open(Capture.Directory, token, ProfilerSessions.LockTimeout), token)
+            : null;
+
+    /// <summary>Runs a profiler command on the session.</summary>
+    /// <param name="keepAs">The file name, without extension, under which the capture keeps the answer; null to ask every time.</param>
+    public async Task<T> AskAsync<T>(string command, IEnumerable<string> options, JsonTypeInfo<T> type, string? keepAs,
+        CancellationToken token)
+    {
+        if (keepAs is not null && ReadKept(keepAs + ".json", type) is { } kept)
+        {
+            return kept;
+        }
+        var text = await _tool.RunAsync(_profiler, [command, Path.Join(_folder, ProfilerSessions.SessionFileName), .. options, "--json"],
+            _json, token);
+        var answer = Parse(text, type);
+        if (keepAs is not null)
+        {
+            Keep(keepAs + ".json", text);
+        }
+        return answer;
+    }
+
+    internal T? ReadKept<T>(string fileName, JsonTypeInfo<T> type)
+    {
+        var path = Path.Join(_folder, fileName);
+        if (!File.Exists(path))
+        {
+            return default;
+        }
+        PerfAnalysisStore.CheckRegularFile(path, int.MaxValue);
+        try
+        {
+            using var file = File.OpenRead(path);
+            return JsonSerializer.Deserialize(file, type);
+        }
+        catch (JsonException)
+        {
+            return default;
+        }
+    }
+
+    internal void Keep(string fileName, string text)
+    {
+        if (StillRecording)
+        {
+            return;
+        }
+        try
+        {
+            AtomicFile.WriteAllText(Path.Join(_folder, fileName), text);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Asking again takes longer but gives the same answer.
+        }
+    }
+
+    internal static T Parse<T>(string text, JsonTypeInfo<T> type)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize(text, type) ?? throw new JsonException("The answer is empty.");
+        }
+        catch (JsonException ex)
+        {
+            throw new ProfilerException(ProfilerException.Failed, "WinUI Profiler gave an answer this winapp version can't read. " + ex.Message, ex);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_analysis is not null)
+        {
+            await ((Task)_analysis).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        if (StillRecording)
+        {
+            DeleteTemporary(_folder);
+        }
+    }
+
+    internal static void DeleteTemporary(string folder)
+    {
+        try
+        {
+            Directory.Delete(folder, true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A leftover in the user's temporary folder.
+        }
+    }
+
+    private PerfCoverage CreateCoverage()
+    {
+        var lost = (Info.LostByEtw ?? 0) + (Info.DroppedByProfiler ?? 0);
+        List<string> reasons = [];
+        if (!StillRecording)
+        {
+            reasons.AddRange(PerfAnalysisStore.IncompleteReasons(Capture, lost));
+        }
+        else if (lost > 0)
+        {
+            reasons.Add("Recording events were lost.");
+        }
+        if (Info.CompleteFromQpc is { } from)
+        {
+            var fromMs = (from - Capture.ReadyQpc!.Value) * 1000.0 / Capture.Frequency;
+            reasons.Add(string.Create(CultureInfo.InvariantCulture,
+                $"The recording has more events than WinUI Profiler keeps. Events before {fromMs:F0} ms are missing."));
+        }
+        return new(reasons.Count == 0, Capture.StartupCoverage, 0, Capture.EventsLost, Capture.BuffersLost, [], [.. reasons]);
+    }
+}

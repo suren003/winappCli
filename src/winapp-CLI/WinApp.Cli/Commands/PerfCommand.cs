@@ -7,14 +7,15 @@ using System.Text.Json;
 using Spectre.Console;
 using WinApp.Cli.Helpers;
 using WinApp.Cli.Services.Performance;
+using WinApp.Cli.Services.Performance.Profiler;
 
 namespace WinApp.Cli.Commands;
 
-internal sealed class PerfCommand : Command, IShortDescription
+internal sealed partial class PerfCommand : Command, IShortDescription
 {
     public string ShortDescription => "Record WinUI timings, GC context, and process counters";
 
-    public PerfCommand(PerfCaptureService service, IUiTargetResolver targetResolver, IAnsiConsole console)
+    public PerfCommand(PerfCaptureService service, ProfilerQuery profiler, IUiTargetResolver targetResolver, IAnsiConsole console)
         : base("perf", "Record PID-scoped WinUI 3 ETW, app-side composition activity, and process resource counters without elevation, then query compact offline performance evidence. Raw ETL can contain app data; elapsed timings are not CPU/GPU measurements or display latency.")
     {
         Options.Add(WinAppRootCommand.JsonOption);
@@ -77,42 +78,53 @@ internal sealed class PerfCommand : Command, IShortDescription
             Subcommands.Add(command);
         }
 
-        var analyze = new Command("analyze", "Query a finalized winapp capture directory. ETL stays authoritative; derived NDJSON is cached locally. Partial evidence is returned with nonzero exit status.");
+        var analyze = new Command("analyze", "Answer questions about a recording from its capture directory. The answers are kept there, and the ETL files stay as they are. The views launch, explain, regions, objects, and raw-events use WinUI Profiler, which winapp builds once after you allow it. A partial answer returns a nonzero exit code.");
         var directory = new Argument<string>("directory") { Description = "Capture directory containing capture.json and its ETL files." };
-        var view = new Option<string>("--view") { Description = "summary, parsing, elements, element, frames, hotspots, events, calls, call, gc, resources, or components (Microsoft.UI.Reactor apps).", DefaultValueFactory = _ => "summary" };
-        var limit = new Option<int>("--limit") { Description = "Rows per page, 1-100.", DefaultValueFactory = _ => 10 };
+        var view = new Option<string>("--view") { Description = "summary, parsing, elements, element, frames, hotspots, events, calls, call, gc, resources, or components (Microsoft.UI.Reactor apps). These use WinUI Profiler: launch, explain, regions, objects, or raw-events.", DefaultValueFactory = _ => "summary" };
+        var limit = new Option<int>("--limit") { Description = "Rows per page, 1-100. --view launch lists every step by default.", DefaultValueFactory = _ => 10 };
         var offset = new Option<int>("--offset") { Description = "Zero-based row offset.", DefaultValueFactory = _ => 0 };
         var maxBytes = new Option<int>("--max-bytes") { Description = "Whole JSON response byte budget, 4096-1048576.", DefaultValueFactory = _ => 16384 };
         var from = new Option<double?>("--from-ms") { Description = "Range start relative to capture readiness." };
         var to = new Option<double?>("--to-ms") { Description = "Range end relative to capture readiness." };
         var fromMarker = new Option<string?>("--from-marker") { Description = "Range start at a recorded marker." };
         var toMarker = new Option<string?>("--to-marker") { Description = "Range end at a recorded marker." };
-        var elementId = new Option<string?>("--id") { Description = "Trace-local ID for --view element or --view call; optional interval ID for --view gc." };
-        var type = new Option<string?>("--type") { Description = "Observed type substring for elements/element views." };
-        var elementFilter = new Option<string?>("--element") { Description = "Trace-local element ID for the events view." };
+        var elementId = new Option<string?>("--id") { Description = "ID from this capture: an element for --view element, a call for --view call, a frame (c11) or region (r262) for --view explain or raw-events, a region for --view regions, an object (o17) for --view objects, or optionally an interval for --view gc." };
+        var type = new Option<string?>("--type") { Description = "Part of an observed type name for --view elements, element, or objects." };
+        var elementFilter = new Option<string?>("--element") { Description = "Trace-local element ID for --view events, or an element's address in the app, such as 0x22E82A10B40, for --view objects." };
+        var filter = new Option<string?>("--filter") { Description = "Part of an x:Name for --view objects, or of an event name for --view raw-events." };
         var thread = new Option<uint?>("--thread") { Description = "Restrict to an ETW thread ID." };
         var provider = new Option<string?>("--provider") { Description = "Provider GUID for the events view." };
         var eventFilter = new Option<string?>("--event") { Description = "Exact event name or evidence ID for the events view." };
         var sort = new Option<string>("--sort") { Description = "Ranking: self, inclusive, or count for summary/elements/components; duration for gc.", DefaultValueFactory = _ => "self" };
         var depth = new Option<int?>("--depth") { Description = "Expansion depth, 0-4. Defaults: call 2, element 0. Call trees show instrumented operations, not CPU stacks." };
-        var family = new Option<string?>("--family") { Description = "Exact operation family for --view calls, for example layout, frames, composition, input, or initialization." };
-        var minFrameMs = new Option<double?>("--min-frame-ms") { Description = "Minimum complete Frame or Reactor render-pass duration for --view hotspots. Default: 16.67 ms." };
+        var family = new Option<string?>("--family") { Description = "Exact operation family for --view calls, for example layout, frames, composition, input, or initialization; element or visual for --view objects; xaml, composition, or other for --view raw-events." };
+        var minFrameMs = new Option<double?>("--min-frame-ms") { Description = "Minimum complete Frame or Reactor render-pass duration for --view hotspots (default: 16.67 ms), or minimum duration to list for --view explain (default: 0)." };
         analyze.Arguments.Add(directory);
         foreach (var option in new Option[] { view, limit, offset, maxBytes, from, to, fromMarker, toMarker,
-            elementId, type, elementFilter, thread, provider, eventFilter, sort, depth, family, minFrameMs })
+            elementId, type, elementFilter, filter, thread, provider, eventFilter, sort, depth, family, minFrameMs })
         {
             analyze.Options.Add(option);
         }
         Configure(analyze);
-        analyze.SetAction(async (parse, token) => await ExecuteAsync(parse, () =>
+        analyze.SetAction(async (parse, token) => await ExecuteAsync(parse, async () =>
         {
             var options = new PerfQueryOptions(parse.GetRequiredValue(view), parse.GetValue(limit), parse.GetValue(offset),
                 parse.GetValue(maxBytes), parse.GetValue(from), parse.GetValue(to), parse.GetValue(fromMarker),
                 parse.GetValue(toMarker), parse.GetValue(elementId), parse.GetValue(type), parse.GetValue(elementFilter),
                 parse.GetValue(thread), parse.GetValue(provider), parse.GetValue(eventFilter), parse.GetRequiredValue(sort),
-                parse.GetValue(depth), parse.GetValue(family), parse.GetValue(minFrameMs));
+                parse.GetValue(depth), parse.GetValue(family), parse.GetValue(minFrameMs), parse.GetValue(filter));
+            var sortGiven = parse.GetResult(sort) is { Implicit: false };
+            if (ProfilerQuery.Has(options.View))
+            {
+                ProfilerQuery.Validate(options, sortGiven);
+                if (options.View == "launch" && parse.GetResult(limit) is not { Implicit: false })
+                {
+                    options = options with { Limit = 100 };
+                }
+                return await PrintProfilerViewAsync(parse, profiler, console, parse.GetRequiredValue(directory), options, token);
+            }
             PerfQuery.Validate(options);
-            if (parse.GetResult(sort) is { Implicit: false } &&
+            if (sortGiven &&
                 !(options.View is "summary" or "elements" or "element" or "components" && options.Sort is "self" or "inclusive" or "count") &&
                 !(options.View == "gc" && options.Sort == "duration"))
             {
@@ -394,34 +406,51 @@ internal sealed class PerfCommand : Command, IShortDescription
                 }
                 console.WriteLine();
                 console.MarkupLineInterpolated($"[dim]Returned {result.Returned}/{result.Total}[/]");
-                if (result.NextOffset is { } nextOffset)
-                {
-                    var nextArguments = new List<string> { "perf", "analyze", parse.GetRequiredValue(directory) };
-                    foreach (var option in analyze.Options.Where(option => option != offset))
-                    {
-                        if (parse.GetResult(option) is { Implicit: false } supplied)
-                        {
-                            nextArguments.Add(option.Name);
-                            nextArguments.AddRange(supplied.Tokens.Select(token => token.Value));
-                        }
-                    }
-                    nextArguments.Add("--offset");
-                    nextArguments.Add(nextOffset.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                    console.WriteLine("Next page: winapp " + string.Join(' ', nextArguments.Select(WindowsCommandLine.EscapeArgument)));
-                }
+                WriteNextPage(parse, console, parse.GetRequiredValue(directory), result.NextOffset);
             }
-            if (!result.Coverage.Complete)
-            {
-                var message = json
-                    ? "Partial evidence returned. See coverage.reasons and the capture/cache manifests."
-                    : "Results may be incomplete:" + Environment.NewLine +
-                        string.Join(Environment.NewLine, result.Coverage.Reasons.Select(reason => "- " + reason));
-                EmitError(json, "partial_data", message, true);
-                return Task.FromResult(1);
-            }
-            return Task.FromResult(0);
+            return CoverageExitCode(result.Coverage, json);
         }));
         Subcommands.Add(analyze);
+    }
+
+    /// <summary>Prints the same command with the offset of the next page.</summary>
+    private static void WriteNextPage(ParseResult parse, IAnsiConsole console, string directory, int? nextOffset)
+    {
+        if (nextOffset is not { } offset)
+        {
+            return;
+        }
+        var arguments = new List<string> { "perf", "analyze", directory };
+        foreach (var option in parse.CommandResult.Command.Options.Where(option => option.Name != "--offset"))
+        {
+            if (parse.GetResult(option) is { Implicit: false } supplied)
+            {
+                arguments.Add(option.Name);
+                arguments.AddRange(supplied.Tokens.Select(token => token.Value));
+            }
+        }
+        arguments.Add("--offset");
+        arguments.Add(offset.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        WriteCommandLine(console, "Next page", arguments);
+    }
+
+    /// <summary>Writes a command to copy. It goes around the console's word wrap, which would cut it into pieces.</summary>
+    private static void WriteCommandLine(IAnsiConsole console, string label, IEnumerable<string> arguments) =>
+        console.Profile.Out.Writer.WriteLine($"{label}: winapp {string.Join(' ', arguments.Select(WindowsCommandLine.EscapeArgument))}");
+
+    /// <summary>Says what is missing from a partial answer. Returns the command's exit code.</summary>
+    private static int CoverageExitCode(PerfCoverage coverage, bool json)
+    {
+        if (coverage.Complete)
+        {
+            return 0;
+        }
+        var message = json
+            ? "Partial evidence returned. See coverage.reasons and the capture/cache manifests."
+            : "Results may be incomplete:" + Environment.NewLine +
+                string.Join(Environment.NewLine, coverage.Reasons.Select(reason => "- " + reason));
+        EmitError(json, "partial_data", message, true);
+        return 1;
     }
 
     private static void Configure(Command command)
@@ -479,9 +508,13 @@ internal sealed class PerfCommand : Command, IShortDescription
         }
         catch (Exception ex)
         {
-            EmitError(parse.GetValue(WinAppRootCommand.JsonOption),
-                ex is ArgumentException ? "invalid_arguments" : ex is OperationCanceledException ? "cancelled" : "performance_error",
-                ex.Message);
+            EmitError(parse.GetValue(WinAppRootCommand.JsonOption), ex switch
+            {
+                ProfilerException profiler => profiler.Code,
+                ArgumentException => "invalid_arguments",
+                OperationCanceledException => "cancelled",
+                _ => "performance_error",
+            }, ex.Message);
             return 1;
         }
     }

@@ -48,6 +48,11 @@ To make this permanent, add the environment variable through System Properties >
 [System.Environment]::SetEnvironmentVariable('WINAPP_CLI_TELEMETRY_OPTOUT', '1', 'User')
 ```
 
+Some `winapp perf` views run [WinUI Profiler](guides/winui-profiler-views.md#allow-winui-profiler),
+which collects its own usage data and shows its own notice the first time. If you opted out for
+winapp, winapp also opts out for it. To opt out only for WinUI Profiler, set
+`WINUI_TOOLS_TELEMETRY_OPTOUT` to `1`.
+
 ## Disclosure
 
 The winapp CLI displays the following (or similar) message when you first run any CLI command. This "first run" experience is how Microsoft notifies you about data collection.

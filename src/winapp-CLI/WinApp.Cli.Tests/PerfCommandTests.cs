@@ -1355,13 +1355,14 @@ public class PerfCommandTests : BaseCommandTests
         return await File.ReadAllTextAsync(Path.Join([directory.FullName, .. path]), CancellationToken.None);
     }
 
-    private static DirectoryInfo CreateCachedAnalysis(
+    internal static DirectoryInfo CreateCachedAnalysis(
         IEnumerable<PerfCall> calls,
         IEnumerable<PerfEvent>? events = null,
         IEnumerable<PerfElement>? elements = null,
         PerfProcessResources? resources = null,
         PerfProviderState? compositionState = null,
-        PerfWindowEvidence? windowEvidence = null)
+        PerfWindowEvidence? windowEvidence = null,
+        Action<PerfCaptureDocument>? configure = null)
     {
         var directory = Directory.CreateTempSubdirectory("WinApp-Perf-Console-");
         File.WriteAllBytes(Path.Join(directory.FullName, "trace.etl"), []);
@@ -1386,6 +1387,7 @@ public class PerfCommandTests : BaseCommandTests
             ProviderStates = compositionState is null ? [] : [compositionState],
             WindowEvidence = windowEvidence ?? new(),
         };
+        configure?.Invoke(capture);
         capture.Save();
 
         var cache = directory.CreateSubdirectory("analysis");

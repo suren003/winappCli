@@ -141,9 +141,11 @@ if (!evidence.coverage.complete) {
 Command wrappers capture output and use piped stdin, so commands cannot ask for
 interactive input. Supply the options and credentials your command needs.
 `init` and `newCommand` support defaults; other commands may fail if a required
-selection is missing. For Azure signing, supply `metadataFile` or all of
-`subscription`, `resourceGroup`, `account`, and `profile`, and authenticate
-non-interactively beforehand. See [Azure signing](usage.md#az-sign).
+selection is missing. The `perfAnalyze` views that use WinUI Profiler need
+[your permission](guides/winui-profiler-views.md#allow-winui-profiler) first.
+For Azure signing, supply `metadataFile` or all of `subscription`,
+`resourceGroup`, `account`, and `profile`, and authenticate non-interactively
+beforehand. See [Azure signing](usage.md#az-sign).
 
 ## Cancel a call
 

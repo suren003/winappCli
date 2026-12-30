@@ -1,0 +1,76 @@
+// Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
+// Licensed under the MIT License.
+
+using System.Globalization;
+using System.Text.Json;
+
+namespace WinApp.Cli.Services.Performance.Profiler;
+
+/// <summary>A frame or a region that <c>--id</c> names.</summary>
+/// <param name="Row">What the lists show for it.</param>
+/// <param name="Number">The profiler's own number of it.</param>
+internal sealed record ProfilerInterval(IntervalRow Row, bool IsFrame, long Number)
+{
+    public string NumberText => Number.ToString(CultureInfo.InvariantCulture);
+}
+
+/// <summary>
+/// The frames of the recording, and its regions: each starts at a navigation, the first load, a flyout or dialog that
+/// opens, or a window that gets or loses the focus, and lasts until the frame that shows the result has ended.
+/// </summary>
+internal static class ProfilerIntervals
+{
+    public static void ValidateId(string id, string kinds)
+    {
+        if (id.Length < 2 || !kinds.Contains(id[0]) || !long.TryParse(id[1..], NumberStyles.None, CultureInfo.InvariantCulture, out _))
+        {
+            var what = kinds == "r" ? "a region, such as r262" : "a frame, such as c11, or a region, such as r262";
+            throw new ArgumentException($"--id must name {what}. List them with --view {(kinds == "r" ? "regions" : "explain")}.");
+        }
+    }
+
+    /// <summary>The regions, what happened in them, and interesting operations outside them, in the order they started.</summary>
+    public static Task<List<InterestingRow>> InterestingAsync(ProfilerSession session, CancellationToken token) =>
+        session.AskAsync("interesting", [], ProfilerAnswersContext.Default.ListInterestingRow, "interesting", token);
+
+    public static async Task<ProfilerInterval> FindAsync(ProfilerSession session, string id, CancellationToken token)
+    {
+        var frames = await ProfilerFrames.ReadAsync(session, token);
+        if (id[0] != 'r')
+        {
+            var frame = ProfilerFrames.Find(frames, id);
+            return new(Row(session, frame), true, frame.Answer.FrameId);
+        }
+        var region = (await InterestingAsync(session, token)).Find(row => row.Type == "Region" && RegionId(row) == id)
+            ?? throw new ArgumentException($"{id} is not a region of this recording. List its regions with --view regions.");
+        return new(Row(session, region, frames), false, region.RegionId!.Value);
+    }
+
+    public static IntervalRow Row(ProfilerSession session, ProfilerFrame frame) => new(frame.Id, "frame", "Frame", frame.Answer.ThreadId,
+        ToCapture(session, frame.Answer.StartMilliseconds), ToCapture(session, frame.Answer.EndMilliseconds),
+        frame.Answer.EndMilliseconds - frame.Answer.StartMilliseconds, frame.Answer.FrameNumber, frame.Answer.Drawn,
+        Events: frame.Answer.Events);
+
+    public static IntervalRow Row(ProfilerSession session, InterestingRow row, List<ProfilerFrame> frames)
+    {
+        var frame = row.TickId is { } tick ? frames.Find(candidate => candidate.Answer.FrameId == tick) : null;
+        if (row.Type == "Frame" && frame is not null)
+        {
+            return Row(session, frame) with { RegionId = RegionId(row) };
+        }
+        var isRegion = row.Type == "Region";
+        return new(isRegion ? RegionId(row) : null, JsonNamingPolicy.KebabCaseLower.ConvertName(row.Type),
+            isRegion ? row.Trigger ?? row.Name : row.Name, row.ThreadId, session.ToCapture(row.StartMilliseconds),
+            ToCapture(session, row.StopMilliseconds), row.DurationMilliseconds, row.FrameNumber, FrameId: frame?.Id,
+            RegionId: isRegion ? null : RegionId(row));
+    }
+
+    /// <summary>Whether a row is on the selected thread and at least partly in the selected time.</summary>
+    public static bool IsSelected(IntervalRow row, PerfQueryOptions options, PerfRange range) =>
+        (options.Thread is null || options.Thread == (uint)row.ThreadId) &&
+        (row.FromMs ?? range.FromMs) <= range.ToMs && (row.ToMs ?? range.ToMs) >= range.FromMs;
+
+    private static string? RegionId(InterestingRow row) => row.RegionId is { } id ? "r" + id.ToString(CultureInfo.InvariantCulture) : null;
+
+    private static double? ToCapture(ProfilerSession session, double? ms) => ms is { } known ? session.ToCapture(known) : null;
+}

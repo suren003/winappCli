@@ -40,6 +40,7 @@ public sealed class ConfigCommandTests() : BaseCommandTests(logLevel: Microsoft.
         Assert.AreEqual(0, exitCode);
         Assert.Contains("run.devtools = on (default)", output);
         Assert.Contains("on, off or headless", output);
+        Assert.Contains("perf.profiler = ask (default)", output);
         Assert.Contains("per-user winapp settings, separate from a project's winapp.yaml", output);
     }
 
@@ -48,8 +49,7 @@ public sealed class ConfigCommandTests() : BaseCommandTests(logLevel: Microsoft.
     {
         var (exitCode, output) = await Run("list", "--json");
         Assert.AreEqual(0, exitCode);
-        var setting = Json(output).GetProperty("settings").EnumerateArray().Single();
-        Assert.AreEqual("run.devtools", setting.GetProperty("key").GetString());
+        var setting = Json(output).GetProperty("settings").EnumerateArray().Single(item => item.GetProperty("key").GetString() == "run.devtools");
         Assert.AreEqual("on", setting.GetProperty("value").GetString());
         Assert.AreEqual("default", setting.GetProperty("source").GetString());
         Assert.AreEqual("on", setting.GetProperty("default").GetString());
@@ -123,11 +123,11 @@ public sealed class ConfigCommandTests() : BaseCommandTests(logLevel: Microsoft.
 
     [TestMethod]
     [DoNotParallelize]
-    [DataRow(new[] { "config", "get", "nope" }, "Unknown setting 'nope'. Known settings: run.devtools")]
-    [DataRow(new[] { "config", "set", "nope", "on" }, "Unknown setting 'nope'. Known settings: run.devtools")]
+    [DataRow(new[] { "config", "get", "nope" }, "Unknown setting 'nope'. Known settings: run.devtools, perf.profiler")]
+    [DataRow(new[] { "config", "set", "nope", "on" }, "Unknown setting 'nope'. Known settings: run.devtools, perf.profiler")]
     [DataRow(new[] { "config", "set", "run.devtools", "sometimes" }, "run.devtools must be on, off or headless, not 'sometimes'")]
     [DataRow(new[] { "config", "set", "run.devtools" }, "winapp config set run.devtools needs a value: on, off or headless")]
-    [DataRow(new[] { "config", "unset" }, "winapp config unset needs a setting: run.devtools")]
+    [DataRow(new[] { "config", "unset" }, "winapp config unset needs a setting: run.devtools, perf.profiler")]
     public async Task BadInput_IsOneLineNamingWhatIsAllowed(string[] args, string message)
     {
         var (stdout, stderr, exitCode) = await InvokeProgramAsync(args);

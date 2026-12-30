@@ -202,7 +202,11 @@ Replace element and event IDs with IDs from your results.
 | `resources` | Process CPU counters, private bytes, working set, thread count, and handle count, in time order |
 | `components` | Microsoft.UI.Reactor components ranked by exclusive time, with render counts and reasons; see [Find expensive Reactor components](#find-expensive-reactor-components) |
 
-All views accept `--from-ms` and `--to-ms`. `--thread` selects the UI thread for
+To see the steps of a launch, or where the time of one frame went, use the views `launch`,
+`explain`, `regions`, `objects`, and `raw-events`. They need WinUI Profiler, which winapp offers
+to set up; see [Explain a slow WinUI launch or frame](winui-profiler-views.md).
+
+All views in the table accept `--from-ms` and `--to-ms`. `--thread` selects the UI thread for
 `summary` and `parsing`, and restricts UI operations or raw events in other
 applicable views. It does not apply to `gc`, whose boundaries can cross threads,
 or process-wide `resources`.
@@ -528,6 +532,8 @@ It creates a disposable `analysis` cache with `manifest.json`, `events.ndjson`,
 `calls.ndjson`, `elements.ndjson`, and `gc.ndjson`. Unchanged captures reuse the cache without
 decoding ETL again; content fingerprints detect changed inputs. If cache integrity
 checks fail, remove **only** that capture's `analysis` directory and analyze again.
+The views that use WinUI Profiler keep [their own folder](winui-profiler-views.md#share-a-recording),
+`profiler`.
 
 Recording uses the target PID and native XAML, XAML diagnostics, XAML operational,
 and Controls.Perf providers, plus optional CLR GC, DirectComposition, and Reactor

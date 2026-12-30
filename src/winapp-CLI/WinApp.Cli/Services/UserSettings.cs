@@ -40,7 +40,12 @@ internal sealed class UserSettings
         "How winapp run starts DevTools for a WinUI project when --devtools isn't given",
         ["on", "off", "headless"], "on", "devtools-DefaultMode.setting");
 
-    public static IReadOnlyList<ConfigKey> Keys { get; } = [RunDevTools];
+    /// <summary>Whether <c>winapp perf</c> may get and run WinUI Profiler, which some views and commands need.</summary>
+    public static readonly ConfigKey PerfProfiler = new("perf.profiler",
+        "Whether winapp perf may build and run WinUI Profiler for the views that need it",
+        ["ask", "allow", "off"], "ask", "perf-Profiler.setting");
+
+    public static IReadOnlyList<ConfigKey> Keys { get; } = [RunDevTools, PerfProfiler];
 
     public static ConfigKey? Find(string name) =>
         Keys.FirstOrDefault(key => string.Equals(key.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));

@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System.Text.Json;
+using WinApp.Cli.Services.Performance.Profiler;
 
 namespace WinApp.Cli.Services.Performance;
 
@@ -9,7 +10,7 @@ internal sealed record PerfQueryOptions(string View = "summary", int Limit = 10,
     double? FromMs = null, double? ToMs = null, string? FromMarker = null, string? ToMarker = null,
     string? Id = null, string? Type = null, string? Element = null, uint? Thread = null,
     string? Provider = null, string? Event = null, string Sort = "self", int? Depth = null, string? Family = null,
-    double? MinFrameMs = null);
+    double? MinFrameMs = null, string? Filter = null);
 internal sealed record PerfRange(double FromMs, double ToMs);
 internal sealed record PerfCoverage(bool Complete, string Startup, int DecodeErrors,
     uint? EventsLost, uint? BuffersLost, Dictionary<string, int> Families, string[] Reasons,
@@ -1399,7 +1400,7 @@ internal static class PerfQuery
 
     private static double? Marker(PerfAnalysis analysis, string? name) => Marker(analysis.Capture, name);
 
-    private static double? Marker(PerfCaptureDocument capture, string? name)
+    internal static double? Marker(PerfCaptureDocument capture, string? name)
     {
         if (name is null)
         {
@@ -1417,7 +1418,7 @@ internal static class PerfQuery
             options.Sort is not ("self" or "inclusive" or "count" or "duration") || options.Depth is < 0 or > 4 ||
             options.MinFrameMs is { } minimum && (!double.IsFinite(minimum) || minimum < 0))
         {
-            throw new ArgumentException("Invalid query: views summary/parsing/elements/element/frames/hotspots/events/calls/call/gc/resources/components; limit 1-100; offset >=0; max-bytes 4096-1048576; sort self/inclusive/count/duration; depth 0-4; min-frame-ms finite and >=0.");
+            throw new ArgumentException($"Invalid query: views summary/parsing/elements/element/frames/hotspots/events/calls/call/gc/resources/components/{string.Join('/', ProfilerQuery.ViewNames)}; limit 1-100; offset >=0; max-bytes 4096-1048576; sort self/inclusive/count/duration; depth 0-4; min-frame-ms finite and >=0.");
         }
         if (options.Id is not null && options.View is not ("element" or "call" or "gc") ||
             options.Depth is not null && options.View is not ("element" or "call") ||
@@ -1429,7 +1430,7 @@ internal static class PerfQuery
             options.View is "summary" or "elements" or "element" or "components" && options.Sort == "duration" ||
             options.View == "gc" && options.Sort is not ("self" or "duration") ||
             options.View is not ("summary" or "parsing" or "elements" or "element" or "gc" or "components") && options.Sort != "self" ||
-            options.MinFrameMs is not null && options.View != "hotspots" ||
+            options.MinFrameMs is not null && options.View != "hotspots" || options.Filter is not null ||
             options.FromMarker is not null && options.FromMs is not null || options.ToMarker is not null && options.ToMs is not null)
         {
             throw new ArgumentException("Query options do not apply to this view or specify conflicting time boundaries.");
