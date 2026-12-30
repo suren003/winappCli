@@ -121,6 +121,8 @@ internal sealed class PerfQueryResult
     public required string CaptureId { get; init; }
     public required string View { get; init; }
     public required PerfRange Range { get; init; }
+    /// <summary>Where the app's WinUI DLLs came from, when they weren't its own.</summary>
+    public string? WinUIFolder { get; init; }
     public required PerfCoverage Coverage { get; init; }
     public required List<PerfQueryRow> Rows { get; init; }
     public int Returned => Rows.Count;
@@ -486,6 +488,7 @@ internal static class PerfQuery
         var result = new PerfQueryResult
         {
             CaptureId = analysis.Capture.Id, View = options.View, Range = range, Offset = options.Offset,
+            WinUIFolder = analysis.Capture.WinUIFolder,
             Total = rows.Count, Rows = page, RootCallId = root?.Id, GcCoverage = gcCoverage,
             NextOffset = (long)options.Offset + options.Limit < rows.Count ? options.Offset + options.Limit : null,
             PrimaryUiThread = primaryUiThread,
@@ -553,6 +556,7 @@ internal static class PerfQuery
         var result = new PerfQueryResult
         {
             CaptureId = capture.Id, View = "resources", Range = range, Offset = options.Offset,
+            WinUIFolder = capture.WinUIFolder,
             Rows = rows.Skip(options.Offset).Take(options.Limit).ToList(), Total = rows.Count,
             NextOffset = (long)options.Offset + options.Limit < rows.Count ? options.Offset + options.Limit : null,
             ProcessResources = PerfResourceSummary.Create(capture, range),

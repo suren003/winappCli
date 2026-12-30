@@ -18,6 +18,8 @@ internal sealed class ProfilerResult
     public required string View { get; init; }
     /// <summary>The part of the recording the rows are about. Null for snapshots, which have a time of their own.</summary>
     public required PerfRange? Range { get; init; }
+    /// <summary>Where the app's WinUI DLLs came from, when they weren't its own.</summary>
+    public string? WinUIFolder { get; init; }
     public required PerfCoverage Coverage { get; init; }
     /// <summary>True when the recording hasn't ended, so the same question can have more to answer later.</summary>
     public bool? StillRecording { get; init; }

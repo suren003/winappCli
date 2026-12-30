@@ -164,7 +164,7 @@ public sealed class PerfStatusFollowTests : IAsyncDisposable
         var console = AnsiConsole.Create(new() { Ansi = AnsiSupport.No, Out = new AnsiConsoleOutput(output) });
         console.Profile.Width = 120;
         var command = new PerfCommand(new PerfCaptureService(new FakeWinappDirectoryService(of.WinappDirectory),
-            new FakeAppLauncherService()), null!, null!, null!, null!, new CommentTestTargetResolver(), null!, console);
+            new FakeAppLauncherService()), null!, null!, null!, null!, null!, new CommentTestTargetResolver(), null!, console);
         var (previousOutput, previousErrors) = (Console.Out, Console.Error);
         Console.SetOut(output);
         Console.SetError(errors);

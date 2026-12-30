@@ -23,6 +23,8 @@ Studio, so allow the command that long.
 
 Only a recording made with `winapp run <project> --profile <folder> --profile-mode elevated` or
 `winapp perf start --launch <exe or app ID> --output <folder>` has the launch. Stop it before you analyze.
+To start the app with the user's own build of WinUI, add `--profile-winui <folder>` or `--winui <folder>`; see
+[what it needs](https://github.com/microsoft/WinAppCli/blob/main/docs/guides/winui-performance.md#see-what-your-winui-build-changes).
 
 ```powershell
 winapp perf analyze .\traces\startup --view launch --json

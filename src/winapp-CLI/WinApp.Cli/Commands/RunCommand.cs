@@ -18,6 +18,7 @@ using WinApp.Cli.Models;
 using WinApp.Cli.Services;
 using WinApp.Cli.Services.DevTools;
 using WinApp.Cli.Services.Performance;
+using WinApp.Cli.Services.Performance.Profiler;
 using WinApp.Cli.Telemetry.Events;
 
 namespace WinApp.Cli.Commands;
@@ -49,7 +50,7 @@ internal partial class RunCommand : Command, IShortDescription, ITargetAwareComm
         ("Package layout",
             [ManifestOption, ExecutableOption, OutputAppXDirectoryOption]),
         ("Debug and profile",
-            [DebugOutputOption, SymbolsOption, DevToolsOption, WatchOption, ProfileOption, ProfileModeOption, ProfileStacksOption, ProfileWaitsOption, ProfileMarkersOption, ProfileDurationOption, ProfileSizeOption, WinAppRootCommand.JsonOption]),
+            [DebugOutputOption, SymbolsOption, DevToolsOption, WatchOption, ProfileOption, ProfileModeOption, ProfileStacksOption, ProfileWaitsOption, ProfileMarkersOption, ProfileWinUIOption, ProfileDurationOption, ProfileSizeOption, WinAppRootCommand.JsonOption]),
     ];
 
     public static Argument<FileSystemInfo> InputArgument { get; }
@@ -316,6 +317,7 @@ internal partial class RunCommand : Command, IShortDescription, ITargetAwareComm
         Options.Add(ProfileStacksOption);
         Options.Add(ProfileWaitsOption);
         Options.Add(ProfileMarkersOption);
+        Options.Add(ProfileWinUIOption);
     }
 
     public partial class Handler(
@@ -339,7 +341,8 @@ internal partial class RunCommand : Command, IShortDescription, ITargetAwareComm
         ILogger<RunCommand> logger,
         GuestDevToolsHost? guestDevToolsHost = null,
         IPriService? priService = null,
-        PerfCaptureService? perfCaptureService = null) : AsynchronousCommandLineAction
+        PerfCaptureService? perfCaptureService = null,
+        PrivateWinUI? privateWinUI = null) : AsynchronousCommandLineAction
     {
         private bool _uniqueIdentityRequested;
         private DevelopmentIdentity? _runIdentity;
@@ -615,6 +618,11 @@ internal partial class RunCommand : Command, IShortDescription, ITargetAwareComm
                 {
                     return TargetOutput.Fail(ansiConsole, isJson, ex.Error);
                 }
+            }
+
+            if (await CheckPrivateWinUIAsync(parseResult, isJson, cancellationToken) is int refused)
+            {
+                return refused;
             }
 
             // Route folder mode (existing, unchanged behavior) vs project mode (build a .csproj).
@@ -912,6 +920,10 @@ internal partial class RunCommand : Command, IShortDescription, ITargetAwareComm
             // The identity is derived from the project or .cs file when there is one, otherwise the folder.
             var developmentIdentity = new DevelopmentIdentityOptions(projectFile?.FullName ?? inputFolder.FullName, _uniqueIdentityRequested);
 
+            if (winUIFolder is not null)
+            {
+                aliasDecision = AliasLaunchDecision.Aumid;
+            }
             uint processId = 0;
             var resolvedUseAlias = aliasDecision.UseAlias;
             string? packageFamilyName = null;
@@ -1194,9 +1206,11 @@ internal partial class RunCommand : Command, IShortDescription, ITargetAwareComm
 
                     // Step 3: Launch the application using IApplicationActivationManager
                     taskContext.AddDebugMessage($"{UiSymbols.Rocket} Launching application...");
+                    await PreparePrivateWinUIAsync(new(aumid, new(PackageFullName: packageFullName), null, appArgs, null), isJson, cancellationToken);
                     await PreparePackageProfileAsync(packageFamilyName, cancellationToken);
                     var launchedAfter = DateTime.UtcNow;
-                    processId = appLauncherService.LaunchByAumid(aumid, appArgs);
+                    using var own = await StartWithPrivateWinUIAsync(cancellationToken);
+                    processId = own?.ProcessId ?? appLauncherService.LaunchByAumid(aumid, appArgs);
                     await BindProfileAsync(processId, launchedAfter, cancellationToken);
 
                     return (0, $"{packageFamilyName} launched (PID: {processId})");

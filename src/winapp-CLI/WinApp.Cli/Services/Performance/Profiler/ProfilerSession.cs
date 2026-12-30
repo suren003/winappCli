@@ -237,9 +237,9 @@ internal sealed class ProfilerSessions(ProfilerTool tool, PerfCaptureService cap
         {
             arguments.AddRange(["--creation-time", capture.Target.CreationUtc.ToFileTimeUtc().ToString(CultureInfo.InvariantCulture)]);
         }
-        if (capture.Launcher is { } launcher)
+        if ((capture.WinUIFolder is null ? capture.Launcher?.Pid : capture.WinUILauncherPid) is { } launcher)
         {
-            arguments.AddRange(["--launcher", launcher.Pid.ToString(CultureInfo.InvariantCulture)]);
+            arguments.AddRange(["--launcher", launcher.ToString(CultureInfo.InvariantCulture)]);
         }
         if (!json)
         {

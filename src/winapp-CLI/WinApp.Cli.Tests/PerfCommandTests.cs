@@ -1316,6 +1316,7 @@ public class PerfCommandTests : BaseCommandTests
     [DataRow("--profile-stacks", "all")]
     [DataRow("--profile-waits", "true")]
     [DataRow("--profile-markers", "steps.json")]
+    [DataRow("--profile-winui", "unused")]
     public async Task ProfileSettingsWithoutProfileAreRejected(string option, string value)
     {
         var command = GetRequiredService<RunCommand>();

@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using WinApp.Cli.Services.Performance;
+using WinApp.Cli.Services.Performance.Profiler;
 
 namespace WinApp.Cli.Commands;
 
@@ -71,9 +72,10 @@ internal partial class RunCommand
                     parseResult.GetResult(ProfileModeOption) is { Implicit: false } ||
                     parseResult.GetResult(ProfileStacksOption) is { Implicit: false } ||
                     parseResult.GetResult(ProfileWaitsOption) is { Implicit: false } ||
-                    parseResult.GetResult(ProfileMarkersOption) is not null)
+                    parseResult.GetResult(ProfileMarkersOption) is not null ||
+                    parseResult.GetResult(ProfileWinUIOption) is not null)
                 {
-                    return Fail("--profile-duration-sec, --profile-max-size-mib, --profile-mode, --profile-stacks, --profile-waits and --profile-markers require --profile.", json);
+                    return Fail("--profile-duration-sec, --profile-max-size-mib, --profile-mode, --profile-stacks, --profile-waits, --profile-markers and --profile-winui require --profile.", json);
                 }
                 return await InvokeCoreAsync(parseResult, cancellationToken);
             }
@@ -124,7 +126,7 @@ internal partial class RunCommand
                 await cancelTask;
                 if (!parseResult.GetValue(DetachOption) || exit != 0 || profileRun.Error is not null)
                 {
-                    await profileRun.StopAsync();
+                    await profileRun.CloseAsync();
                 }
             }
             if (profileRun.Error is { } error)
@@ -182,6 +184,10 @@ internal partial class RunCommand
                     logger.LogInformation("Performance capture {CaptureId}: {Directory}. Early startup may be missing; use --profile-mode elevated to record it.",
                         profileRun.CaptureId, profileRun.Directory);
                 }
+                if (profileRun.PrivateWinUI is { } own)
+                {
+                    logger.LogInformation("The app runs with WinUI from {Folder}.", own.Source.Folder);
+                }
                 if (profileRun.Debugger)
                 {
                     logger.LogWarning("Debugger pauses perturb performance timings.");
@@ -196,7 +202,7 @@ internal partial class RunCommand
 }
 
 internal sealed record RunProfileResult(string? CaptureId, string Directory, string State, string StartupCoverage, string? Error,
-    string[]? Warnings = null);
+    string[]? Warnings = null, string? WinUIFolder = null);
 
 internal sealed class PerfRunCapture(PerfCaptureService service, string directory, int duration, int size, string mode,
     bool debugger, PerfRecordingOptions? options = null)
@@ -205,6 +211,10 @@ internal sealed class PerfRunCapture(PerfCaptureService service, string director
     private PerfCaptureDocument? capture;
     private Task? stopping;
     private readonly object gate = new();
+    // Starting an app with other WinUI DLLs can take WinUI Profiler almost a minute.
+    private const int PrivateWinUIBindTimeoutSec = 120;
+    /// <summary>Set when the app starts with the user's own WinUI DLLs.</summary>
+    public PrivateWinUILaunch? PrivateWinUI { get; set; }
     public string Directory { get; } = Path.GetFullPath(directory);
     public string? CaptureId => registration?.Id;
     public bool Debugger { get; } = debugger;
@@ -213,7 +223,8 @@ internal sealed class PerfRunCapture(PerfCaptureService service, string director
     public PerfCaptureDocument? Capture => capture;
     public RunProfileResult Result => new(CaptureId, Directory, Error is not null ? "failed" : capture?.State ?? "starting",
         capture?.StartupCoverage ?? "unknown", Error,
-        capture is null ? null : [.. capture.Warnings, .. capture.ProviderStates.Where(p => p.Error is not null).Select(p => p.Error!)]);
+        capture is null ? null : [.. capture.Warnings, .. capture.ProviderStates.Where(p => p.Error is not null).Select(p => p.Error!)],
+        PrivateWinUI?.Source.Folder);
 
     public async Task PrepareAsync(PerfEtwScope scope, CancellationToken token)
     {
@@ -222,10 +233,11 @@ internal sealed class PerfRunCapture(PerfCaptureService service, string director
             throw new InvalidOperationException(
                 "Cannot identify the app for elevated performance recording. To record after launch, use --profile-mode attach and leave out options that need an elevated recording.");
         }
-        registration = await service.PrepareAsync(Directory, duration, size, mode, token, options);
+        registration = await service.PrepareAsync(Directory, duration, size, mode, token,
+            PrivateWinUI is null ? options : (options ?? new()) with { BindTimeoutSec = PrivateWinUIBindTimeoutSec });
         if (Elevated)
         {
-            capture = await PerfCaptureService.ArmAsync(registration, scope, token, Winapp());
+            capture = await PerfCaptureService.ArmAsync(registration, scope, token, Winapp(), PrivateWinUI?.Source);
         }
     }
 
@@ -233,13 +245,12 @@ internal sealed class PerfRunCapture(PerfCaptureService service, string director
     {
         try
         {
-            using var target = Process.GetProcessById(checked((int)pid));
-            var identity = PerfProcessIdentity.Read(target);
+            var identity = PrivateWinUI?.Process ?? Identify(checked((int)pid));
             var existing = identity.CreationUtc < launchedAfter;
             capture = await PerfCaptureService.BindAsync(registration!, identity,
                 existing ? "attached-to-existing; startup not recorded" :
                 Elevated ? "recorded from launch (elevated session)" : "post-launch attachment; early startup may be missing",
-                Debugger, token, existing ? null : Winapp());
+                Debugger, token, existing ? null : Winapp(), PrivateWinUI?.Source);
         }
         catch (Exception ex)
         {
@@ -247,10 +258,22 @@ internal sealed class PerfRunCapture(PerfCaptureService service, string director
         }
     }
 
-    private static PerfProcessIdentity Winapp()
+    private static PerfProcessIdentity Winapp() => Identify(Environment.ProcessId);
+
+    private static PerfProcessIdentity Identify(int pid)
     {
-        using var process = Process.GetCurrentProcess();
+        using var process = Process.GetProcessById(pid);
         return PerfProcessIdentity.Read(process);
+    }
+
+    /// <summary>Ends the recording, and removes what was made for the start of the app once the app has closed.</summary>
+    public async Task CloseAsync()
+    {
+        await StopAsync();
+        if (PrivateWinUI is { } own)
+        {
+            await own.RemoveAsync();
+        }
     }
 
     public Task StopAsync()

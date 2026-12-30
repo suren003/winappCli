@@ -104,7 +104,7 @@ internal sealed class FakeProfiler : IProcessRunner
         {
             return Capture!(arguments, onOutputLine!, cancellationToken);
         }
-        var command = arguments[0] == "snapshot" ? "snapshot " + arguments[1] : arguments[0];
+        var command = arguments[0] is "snapshot" or "private-runtime" ? $"{arguments[0]} {arguments[1]}" : arguments[0];
         return Task.FromResult(Answers[command](arguments));
     }
 

@@ -14,6 +14,15 @@ namespace WinApp.Cli.Commands;
 // The views of `perf analyze` that WinUI Profiler answers. Tables stay below 80 columns, the width of redirected output.
 internal sealed partial class PerfCommand
 {
+    /// <summary>A build of WinUI other than the app's own can be much slower, so nobody should read the times without knowing.</summary>
+    private static void PrintWinUIFolder(IAnsiConsole console, string? folder)
+    {
+        if (folder is not null)
+        {
+            console.WriteLine($"Recorded with WinUI from {folder}, not with the app's own.");
+        }
+    }
+
     private static async Task<int> PrintProfilerViewAsync(ParseResult parse, ProfilerQuery profiler, IAnsiConsole console,
         string directory, PerfQueryOptions options, CancellationToken token)
     {
@@ -30,6 +39,7 @@ internal sealed partial class PerfCommand
             return CoverageExitCode(result.Coverage, json);
         }
         console.MarkupLineInterpolated($"[dim]Capture {result.CaptureId}: {result.View}, {range.FromMs:F2}-{range.ToMs:F2} ms[/]");
+        PrintWinUIFolder(console, result.WinUIFolder);
         if (result.StillRecording == true)
         {
             console.WriteLine("Still recording. This is what the app did so far.");

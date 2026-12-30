@@ -11,6 +11,7 @@ using System.Text;
 using System.Text.Json;
 using Windows.Win32.System.Diagnostics.Etw;
 using WinApp.Cli.Helpers;
+using WinApp.Cli.Services.Performance.Profiler;
 
 namespace WinApp.Cli.Services.Performance;
 
@@ -216,7 +217,17 @@ internal sealed class PerfCaptureWorker : IDisposable
                 {
                     throw new InvalidOperationException("Only an elevated capture can start recording before launch.");
                 }
-                BeginRecording(request.Scope, null, request.Launcher);
+                if (request.PrivateWinUI is null)
+                {
+                    BeginRecording(request.Scope, null, request.Launcher is { } launcher ? new(ProcessId: launcher.Pid) : null);
+                }
+                else
+                {
+                    BeginRecording(request.Scope, null, request.Scope.PackageFullName is null ? null
+                        : new(ExecutableName: PrivateWinUI.PackagedAppLauncher));
+                    // Starting the app can take longer than the whole recording, so the duration only counts once it is there.
+                    deadline = Math.Max(deadline, capture.ReadyQpc!.Value + options.BindTimeoutSec * Stopwatch.Frequency);
+                }
                 capture.Save();
                 return new(capture);
             case "bind":
@@ -234,6 +245,8 @@ internal sealed class PerfCaptureWorker : IDisposable
                 registration = registration with { Target = request.Target };
                 SaveRegistration();
                 capture.Launcher = request.Launcher;
+                capture.WinUIFolder = request.PrivateWinUI?.Folder;
+                capture.WinUILauncherPid = request.PrivateWinUI?.LauncherPid;
                 capture.StartupCoverage = request.StartupCoverage ?? capture.StartupCoverage;
                 capture.DebuggerAttached = request.DebuggerAttached;
                 if (session is null)
@@ -243,6 +256,10 @@ internal sealed class PerfCaptureWorker : IDisposable
                         AllowAppContainerTrace(ProcessTrust.AppContainerSid(target), capture.Directory);
                     }
                     BeginRecording(new(ProcessId: target.Id), target);
+                }
+                else if (request.PrivateWinUI is not null)
+                {
+                    deadline = Stopwatch.GetTimestamp() + capture.DurationSec * Stopwatch.Frequency;
                 }
                 if (request.Target.CreationUtc < capture.ReadyUtc)
                 {
@@ -400,15 +417,15 @@ internal sealed class PerfCaptureWorker : IDisposable
             "raise --max-size-mib (or --profile-max-size-mib) or shorten the scenario.";
     }
 
-    internal static PerfProviderState EnableProvider(PrivateEtwSession session, PerfProvider provider,
-        PerfProcessIdentity? launcher = null)
+    /// <param name="launcher">The process that starts the app, for the sources that record it.</param>
+    internal static PerfProviderState EnableProvider(PrivateEtwSession session, PerfProvider provider, PerfEtwScope? launcher = null)
     {
         try
         {
             var filtered = session.Enable(provider.Id, provider.KeywordMask,
                 provider.Level, provider.EventIds, provider.Scope switch
                 {
-                    PerfProviderScope.Launcher => new(ProcessId: launcher!.Pid),
+                    PerfProviderScope.Launcher => launcher,
                     PerfProviderScope.AllProcesses => PerfEtwScope.AllProcesses,
                     _ => null,
                 });
@@ -420,7 +437,7 @@ internal sealed class PerfCaptureWorker : IDisposable
         }
     }
 
-    private void BeginRecording(PerfEtwScope scope, Process? process, PerfProcessIdentity? launcher = null)
+    private void BeginRecording(PerfEtwScope scope, Process? process, PerfEtwScope? launcher = null)
     {
         var functions = options.Stacks == PerfStackModes.All;
         if (capture.Mode == PerfProfileModes.Elevated)

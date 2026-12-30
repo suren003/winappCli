@@ -164,7 +164,8 @@ Command wrappers capture output and use piped stdin, so commands cannot ask for
 interactive input. Supply the options and credentials your command needs.
 `init` and `newCommand` support defaults; other commands may fail if a required
 selection is missing. `perfCompare`, `perfSnapshot`, the `perfAnalyze` views that use WinUI
-Profiler, and `perfImport` for a session file of it need
+Profiler, `perfImport` for a session file of it, `perfStart` with `winui`, and
+`run` with `profileWinui` need
 [your permission](guides/winui-profiler-views.md#allow-winui-profiler) first.
 For Azure signing, supply `metadataFile` or all of `subscription`,
 `resourceGroup`, `account`, and `profile`, and authenticate non-interactively

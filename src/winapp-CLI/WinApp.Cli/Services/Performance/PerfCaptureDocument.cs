@@ -44,6 +44,11 @@ internal sealed record PerfProcessIdentity(int Pid, DateTime CreationUtc)
 internal sealed record PerfImport(string File, string? Process, string? Tool, bool Session, bool TargetStartKnown, bool DllLoads,
     double? CpuFromMs = null);
 
+/// <summary>The user's own WinUI DLLs that an app is started with.</summary>
+/// <param name="Folder">Where the user has them.</param>
+/// <param name="LauncherPid">The process that started the app with them, or null when it isn't known.</param>
+internal sealed record PerfPrivateWinUI(string Folder, int? LauncherPid = null);
+
 internal sealed record PerfMarker(string Name, [property: JsonNumberHandling(JsonNumberHandling.WriteAsString |
     JsonNumberHandling.AllowReadingFromString)] long Qpc);
 
@@ -94,6 +99,10 @@ internal sealed class PerfCaptureDocument
     public PerfProcessIdentity? Worker { get; set; }
     /// <summary>The winapp process that started the app. Null when the app was already running.</summary>
     public PerfProcessIdentity? Launcher { get; set; }
+    /// <summary>Where the user's own WinUI DLLs are that the app was started with. Null when it uses those it came with.</summary>
+    public string? WinUIFolder { get; set; }
+    /// <summary>The process that started the app with those DLLs. Null when it isn't known.</summary>
+    public int? WinUILauncherPid { get; set; }
     /// <summary>"all" when CPU functions, DLL loads and hard page faults were recorded. Null when they were not.</summary>
     public string? Stacks { get; set; }
     /// <summary>True when thread waits were recorded. Null when they were not.</summary>
@@ -239,7 +248,8 @@ internal static class PerfProfileModes
 
 internal sealed record PerfControlRequest(string Credential, string Operation,
     PerfProcessIdentity? Target = null, string? Name = null, string? StartupCoverage = null, bool DebuggerAttached = false,
-    PerfEtwScope? Scope = null, PerfProcessIdentity? Launcher = null, PerfSnapshotNote? Snapshot = null);
+    PerfEtwScope? Scope = null, PerfProcessIdentity? Launcher = null, PerfSnapshotNote? Snapshot = null,
+    PerfPrivateWinUI? PrivateWinUI = null);
 internal sealed record PerfControlResponse(PerfCaptureDocument? Capture, string? Error = null);
 internal sealed record PerfControlRegistration(string Id, string Directory, string Credential,
     Guid SessionId, int DurationSec, int MaxSizeMiB, PerfProcessIdentity? Worker = null, PerfProcessIdentity? Target = null,

@@ -49,6 +49,29 @@ public class PerfProfilerViewTests : PerfProfilerTestBase
     }
 
     [TestMethod]
+    [DataRow("frames")]
+    [DataRow("launch")]
+    public async Task ViewsSayThatTheAppUsedTheUsersWinUI(string view)
+    {
+        _capture.Delete(recursive: true);
+        _capture = FakeProfiler.CreateCapture(capture =>
+        {
+            capture.Launcher = new(11, DateTime.UtcNow);
+            capture.WinUIFolder = @"D:\out";
+            capture.WinUILauncherPid = 77;
+        });
+
+        var (_, output) = await AnalyzeAsync("--view", view);
+        var (json, _, _) = await RunJsonAsync("--view", view);
+
+        Assert.Contains("Recorded with WinUI from D:\\out, not with the app's own.\n", output);
+        using var result = JsonDocument.Parse(json);
+        Assert.AreEqual(@"D:\out", result.RootElement.GetProperty("winUIFolder").GetString());
+        // The profiler started the app, not winapp.
+        Assert.IsTrue(_profiler.Runs.Where(run => run[0] == "record").All(run => FakeProfiler.Option(run, "--launcher") == "77"));
+    }
+
+    [TestMethod]
     [DataRow("c1", "--tick", "1")]
     [DataRow("f1", "--tick", "1")]
     [DataRow("f2", "--tick", "2")]

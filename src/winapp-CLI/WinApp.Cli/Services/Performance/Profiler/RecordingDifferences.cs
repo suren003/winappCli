@@ -91,6 +91,8 @@ internal static class RecordingDifferences
         Compare("CPU functions were recorded in some of them only, which slows the app down.", recording => YesNo(recording.Capture.Stacks is not null));
         Compare("Thread waits were recorded in some of them only, which slows the app down.", recording => YesNo(recording.Capture.Waits == true));
         Compare("A debugger was attached in some of them only, which slows the app down.", recording => YesNo(recording.Capture.DebuggerAttached));
+        Compare("The app ran with your own WinUI DLLs in some of them only, which slows its launch down.", recording =>
+            YesNo(recording.Capture.WinUIFolder is not null));
         Compare("The WinUI versions differ.", recording => recording.WinUIVersion);
         if (launch && before.Concat(after).Select(recording => recording.LaunchSteps).Distinct().Count() > 1)
         {

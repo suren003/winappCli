@@ -516,10 +516,11 @@ winapp asks before the first use, then downloads its source code and builds it. 
 half a minute and needs Git and the .NET SDK 10.0.403 or a later 10.0 version. The other views of
 `perf analyze` don't need it.
 
-`perf snapshot` also needs a part of WinUI Profiler that connects to your app. winapp builds it
-before the first snapshot. That takes about three minutes and also needs Windows 11, PowerShell,
-the Windows SDK 10.0.26100.0, and Visual Studio 2022 or 2026 (or its Build Tools) with the C++
-tools for x64 and ARM64.
+`perf snapshot`, and recording an app
+[with your own WinUI DLLs](winui-performance.md#see-what-your-winui-build-changes), also need the
+C++ parts of WinUI Profiler. winapp builds them before the first use. That takes about three
+minutes and also needs Windows 11, PowerShell, the Windows SDK 10.0.26100.0, and Visual Studio
+2022 or 2026 (or its Build Tools) with the C++ tools for x64 and ARM64.
 
 A script or agent can't answer winapp's question. Allow it once for your account:
 

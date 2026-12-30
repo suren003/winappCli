@@ -242,6 +242,48 @@ recording, with the same [prompt and rules](#record-startup-layout).
 Your file replaces winapp's list, so keep the steps that you want to see. winapp checks the
 file before it starts the app.
 
+## See what your WinUI build changes
+
+```powershell
+winapp perf start --launch .\publish\MyApp.exe --winui D:\before --output .\traces\before
+# Use the app, then close it.
+winapp perf start --launch .\publish\MyApp.exe --winui D:\after --output .\traces\after
+# Use it in the same way, then close it.
+winapp perf compare .\traces\before .\traces\after
+```
+
+If you build WinUI from source, `--winui` starts an app with your DLLs and records it. The
+app's files and the installed Windows App SDK stay as they are.
+[`perf compare`](winui-profiler-views.md#compare-before-and-after-a-change) shows what your
+change did to the launch and the first frame.
+
+For a project, use `--profile-winui`:
+
+```powershell
+winapp run . --profile .\traces\mine --profile-winui D:\out --profile-mode elevated
+```
+
+The folder must have `Microsoft.UI.Xaml.dll` and `Microsoft.UI.Xaml.Controls.dll` from one
+build, for the Windows App SDK version that the app uses. With another version, the app can
+fail to start. winapp copies the DLLs, so you can build again while the app runs.
+
+Before you start:
+
+- Turn on [Developer Mode](../security.md#developer-mode), or use an administrator terminal.
+- [Allow WinUI Profiler](winui-profiler-views.md#allow-winui-profiler), which starts the
+  app. winapp builds it before the first use, in about three minutes.
+- Close the app if it is running.
+
+Compare only recordings that used `--winui`, with builds of the same kind. An app takes a
+few tenths of a second longer to start this way, and a debug build of WinUI is slower than
+a release build. To see the functions of your build,
+[record them](#record-functions-dll-loads-and-hard-page-faults) and
+[add its symbol files](winui-profiler-views.md#get-function-names) when you analyze.
+
+x86 and UWP apps can't start with your DLLs. An `.exe` starts in its own folder, and its
+console output isn't shown. `--working-directory`, `--with-alias`, and arguments for a
+packaged app aren't supported.
+
 ## Record functions, DLL loads, and hard page faults
 
 ```powershell

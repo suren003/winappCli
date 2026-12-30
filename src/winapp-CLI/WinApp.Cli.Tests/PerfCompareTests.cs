@@ -164,8 +164,8 @@ public class PerfCompareTests : BaseCommandTests
     {
         var before = Record(configure: capture => (capture.ProcessName, capture.Stacks, capture.Runtime) =
             ("App", "all", new("test", "3.2.3.2609 (build 1)", null, null)));
-        var after = Record(configure: capture => (capture.ProcessName, capture.Waits, capture.DebuggerAttached, capture.Runtime) =
-            ("OtherApp", true, true, new("test", "3.2.4.0 (build 2)", null, null)));
+        var after = Record(configure: capture => (capture.ProcessName, capture.Waits, capture.DebuggerAttached, capture.WinUIFolder,
+            capture.Runtime) = ("OtherApp", true, true, @"D:\out", new("test", "3.2.4.0 (build 2)", null, null)));
 
         var warnings = (await QueryAsync(Runs([before], [after]))).Warnings;
 
@@ -175,6 +175,7 @@ public class PerfCompareTests : BaseCommandTests
             "CPU functions were recorded in some of them only, which slows the app down. Before: yes. After: no.",
             "Thread waits were recorded in some of them only, which slows the app down. Before: no. After: yes.",
             "A debugger was attached in some of them only, which slows the app down. Before: no. After: yes.",
+            "The app ran with your own WinUI DLLs in some of them only, which slows its launch down. Before: no. After: yes.",
             "The WinUI versions differ. Before: 3.2.3.2609. After: 3.2.4.0.",
         ], warnings.Skip(1));
     }

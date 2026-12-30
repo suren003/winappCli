@@ -17,7 +17,7 @@ internal sealed partial class PerfCommand : Command, IShortDescription
     public string ShortDescription => "Record WinUI timings, GC context, and process counters";
 
     public PerfCommand(PerfCaptureService service, SnapshotService snapshots, ProfilerQuery profiler, CompareService comparison,
-        PerfImporter importer, IUiTargetResolver targetResolver, IAppLauncherService launcher, IAnsiConsole console)
+        PerfImporter importer, PrivateWinUI privateWinUI, IUiTargetResolver targetResolver, IAppLauncherService launcher, IAnsiConsole console)
         : base("perf", "Record a WinUI 3 app's ETW events, app-side composition activity, and process resource counters, then query compact offline performance evidence. Recording a running app needs no elevation; recording an app's launch (--launch), functions (--stacks all) or waits (--waits) does. The recorded trace.etl holds texts from the app, including what is typed into text boxes; elapsed timings are not CPU/GPU measurements or display latency.")
     {
         Options.Add(WinAppRootCommand.JsonOption);
@@ -27,7 +27,7 @@ internal sealed partial class PerfCommand : Command, IShortDescription
                 "Choose a perf operation: start, status, mark, snapshot, stop, analyze, compare, or import.");
             return 1;
         });
-        Subcommands.Add(CreateStart(service, targetResolver, launcher, console));
+        Subcommands.Add(CreateStart(service, privateWinUI, targetResolver, launcher, console));
 
         foreach (var operation in new[] { "status", "mark", "stop" })
         {
@@ -141,6 +141,7 @@ internal sealed partial class PerfCommand : Command, IShortDescription
                     ? $", primary UI thread {primaryThread}"
                     : "";
                 console.MarkupLineInterpolated($"[dim]Capture {result.CaptureId}: {result.View}{threadDescription}, {result.Range.FromMs:F2}-{result.Range.ToMs:F2} ms[/]");
+                PrintWinUIFolder(console, result.WinUIFolder);
                 if (result.DirectCompositionProvider is { } composition &&
                     (options.View == "summary" || options.Family == "composition" ||
                         options.Provider is not null && Guid.Parse(options.Provider) == PerfProviders.DirectComposition))

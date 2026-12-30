@@ -195,12 +195,12 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions, SnapshotViews sna
             findings.Limitations = [.. findings.Limitations,
                 "The recorder replaced many events from before 0 ms. What is left of them is included here."];
         }
-        return Page(findings, options, session.Capture.Id, session.Whole, session.Coverage, session.StillRecording);
+        return Page(findings, options, session.Capture.Id, session.Whole, session.Coverage, session.StillRecording, session.Capture.WinUIFolder);
     }
 
     /// <summary>One page of what a view found, no longer than the options allow.</summary>
     internal static ProfilerResult Page(ProfilerFindings findings, PerfQueryOptions options, string? captureId, PerfRange? whole,
-        PerfCoverage coverage, bool stillRecording)
+        PerfCoverage coverage, bool stillRecording, string? winUIFolder = null)
     {
         var rows = findings.Total is null ? findings.Rows.Skip(options.Offset).Take(options.Limit).ToList() : [.. findings.Rows];
         var total = (int)Math.Min(findings.Total ?? findings.Rows.Count, int.MaxValue);
@@ -209,6 +209,7 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions, SnapshotViews sna
             CaptureId = captureId,
             View = options.View,
             Range = findings.Range ?? whole,
+            WinUIFolder = winUIFolder,
             Coverage = coverage,
             StillRecording = stillRecording ? true : null,
             Unavailable = findings.Unavailable,

@@ -2433,6 +2433,8 @@ use `--view resources` for their timeline. Use `--view calls --family compositio
 for app-side commit and surface-update timings. Use marker or millisecond bounds for before/after
 comparisons. Recording a running app needs no administrator rights.
 `perf start --launch` starts an app from its `.exe` or app ID and records its launch.
+Add `--winui`, or `--profile-winui` for `run`, to
+[start it with your own build of WinUI](guides/winui-performance.md#see-what-your-winui-build-changes).
 `--markers` adds steps of your own to the launch. `--stacks all` also records which
 functions run, DLL loads, and hard page faults, and `--waits` also where threads wait.
 For these, Windows shows one UAC prompt. See the

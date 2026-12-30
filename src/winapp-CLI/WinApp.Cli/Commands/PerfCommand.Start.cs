@@ -6,18 +6,21 @@ using System.Diagnostics;
 using Spectre.Console;
 using WinApp.Cli.Services;
 using WinApp.Cli.Services.Performance;
+using WinApp.Cli.Services.Performance.Profiler;
 
 namespace WinApp.Cli.Commands;
 
 internal sealed partial class PerfCommand
 {
-    private static Command CreateStart(PerfCaptureService service, IUiTargetResolver targetResolver, IAppLauncherService launcher, IAnsiConsole console)
+    private static Command CreateStart(PerfCaptureService service, PrivateWinUI privateWinUI, IUiTargetResolver targetResolver,
+        IAppLauncherService launcher, IAnsiConsole console)
     {
         var start = new Command("start", "Start recording an app in the background: a running app (--app), or one that winapp starts (--launch). Returns when the recording runs.");
         var app = new Option<string>("--app", "-a") { Description = "Running WinUI 3 app to record (process name, window title, or PID)." };
         var launch = new Option<string>("--launch") { Description = "Start this app and record its launch. Give the path of its .exe, or the app ID of an installed app; 'winapp devtools list --installed' shows app IDs. Turns on --mode elevated, unless you set --mode attach.", HelpName = "exe or app ID" };
         var arguments = new Option<string>("--args") { Description = "Command-line arguments for the app that --launch starts, for example --args=\"--page Settings\"." };
         var workingDirectory = new Option<string>("--working-directory") { Description = "Folder in which --launch starts an .exe. Default: the current folder.", HelpName = "folder" };
+        var winui = new Option<string>("--winui") { Description = "With --launch: start the app with your own build of WinUI, without changing the app. The folder must hold Microsoft.UI.Xaml.dll and Microsoft.UI.Xaml.Controls.dll.", HelpName = "folder" };
         var output = new Option<string>("--output") { Description = "Empty capture directory to create.", Required = true };
         var mode = new Option<string>("--mode")
         {
@@ -36,6 +39,7 @@ internal sealed partial class PerfCommand
         start.Options.Add(launch);
         start.Options.Add(arguments);
         start.Options.Add(workingDirectory);
+        start.Options.Add(winui);
         start.Options.Add(output);
         start.Options.Add(mode);
         start.Options.Add(stacks);
@@ -56,20 +60,29 @@ internal sealed partial class PerfCommand
                 }
                 var (launchMode, launchOptions) = RecordingOptions(parse, mode, stacks, waits, markers, PerfProfileModes.Elevated);
                 var target = PerfLaunchTarget.Find(appToStart, parse.GetValue(arguments), parse.GetValue(workingDirectory), launcher);
-                var started = await LaunchAsync(target, launcher, new(service, directory, DurationSec(parse, duration, launchOptions),
-                    parse.GetValue(size), launchMode, debugger: false, launchOptions), token);
+                var recording = new PerfRunCapture(service, directory, DurationSec(parse, duration, launchOptions),
+                    parse.GetValue(size), launchMode, debugger: false, launchOptions);
+                if (parse.GetValue(winui) is { } folder)
+                {
+                    if (target.WorkingDirectory is not null)
+                    {
+                        throw new ArgumentException($"{winui.Name} can't be combined with {workingDirectory.Name}. With your own WinUI DLLs, an app starts in the folder of its .exe.");
+                    }
+                    recording.PrivateWinUI = await privateWinUI.PrepareAsync(target, folder, json, token);
+                }
+                var started = await LaunchAsync(target, launcher, recording, token);
                 if (!json)
                 {
                     console.WriteLine(started.Launcher is null
                         ? $"{target.Name} was already running (PID {started.Target?.Pid}), so its launch isn't in the recording. To record it, close the app first."
-                        : $"Started {target.Name} (PID {started.Target?.Pid}).");
+                        : $"Started {target.Name} (PID {started.Target?.Pid}){(started.WinUIFolder is { } own ? $" with WinUI from {own}" : null)}.");
                 }
                 PrintCapture(started, json, console, "start");
                 return 0;
             }
-            if (parse.GetValue(arguments) is not null || parse.GetValue(workingDirectory) is not null)
+            if (parse.GetValue(arguments) is not null || parse.GetValue(workingDirectory) is not null || parse.GetValue(winui) is not null)
             {
-                throw new ArgumentException("--args and --working-directory only work together with --launch.");
+                throw new ArgumentException("--args, --working-directory and --winui only work together with --launch.");
             }
             var runningApp = parse.GetValue(app) ??
                 throw new ArgumentException("Choose the app to record: --app for a running app, or --launch to start one.");
@@ -91,7 +104,7 @@ internal sealed partial class PerfCommand
         {
             await recording.PrepareAsync(app.Scope, token);
             var launchedAfter = DateTime.UtcNow;
-            using var process = app.Start(launcher);
+            using var process = recording.PrivateWinUI is { } own ? await own.StartAsync(token) : app.Start(launcher);
             await recording.BindAsync(process.ProcessId, launchedAfter, token);
             token.ThrowIfCancellationRequested();
             if (process.HasExited)
@@ -107,7 +120,7 @@ internal sealed partial class PerfCommand
         }
         catch
         {
-            await recording.StopAsync();
+            await recording.CloseAsync();
             throw;
         }
     }

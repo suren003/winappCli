@@ -92,6 +92,7 @@ internal static class StoreHostBuilderExtensions
             .AddSingleton<Services.Performance.Profiler.ProfilerQuery>()
             .AddSingleton<Services.Performance.Profiler.SnapshotViews>()
             .AddSingleton<Services.Performance.Profiler.SnapshotService>()
+            .AddSingleton<Services.Performance.Profiler.PrivateWinUI>()
             .AddSingleton<Services.Performance.Profiler.RecordingComparison>()
             .AddSingleton<Services.Performance.Profiler.SnapshotComparison>()
             .AddSingleton<Services.Performance.Profiler.CompareService>()

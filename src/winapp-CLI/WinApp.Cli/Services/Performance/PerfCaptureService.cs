@@ -155,19 +155,21 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
     /// the process that will start it; without one, the launch steps before the app's process are not recorded.
     /// </summary>
     public static Task<PerfCaptureDocument> ArmAsync(PerfControlRegistration registration, PerfEtwScope scope,
-        CancellationToken token, PerfProcessIdentity? launcher = null) =>
-        PerfControlChannel.SendAsync(registration, new(registration.Credential, "arm", Scope: scope, Launcher: launcher), token);
+        CancellationToken token, PerfProcessIdentity? launcher = null, PerfPrivateWinUI? privateWinUI = null) =>
+        PerfControlChannel.SendAsync(registration, new(registration.Credential, "arm", Scope: scope, Launcher: launcher,
+            PrivateWinUI: privateWinUI), token);
 
     internal const string EndedBeforeStart =
         "The recording ended before the app had started. Try again, with a longer duration if you set a short one.";
 
     /// <summary>Connects a capture to its app. Pass the launcher only if it started this app.</summary>
     public static Task<PerfCaptureDocument> BindAsync(PerfControlRegistration registration, PerfProcessIdentity target,
-        string startupCoverage, bool debugger, CancellationToken token, PerfProcessIdentity? launcher = null) =>
+        string startupCoverage, bool debugger, CancellationToken token, PerfProcessIdentity? launcher = null,
+        PerfPrivateWinUI? privateWinUI = null) =>
         ReadFinalCapture(registration, "status") is not null
             ? throw new InvalidOperationException(EndedBeforeStart)
             : PerfControlChannel.SendAsync(registration, new(registration.Credential, "bind", target,
-                StartupCoverage: startupCoverage, DebuggerAttached: debugger, Launcher: launcher), token);
+                StartupCoverage: startupCoverage, DebuggerAttached: debugger, Launcher: launcher, PrivateWinUI: privateWinUI), token);
 
     public async Task<PerfCaptureDocument> ControlAsync(string id, string operation, string? name, CancellationToken token)
     {

@@ -59,6 +59,25 @@ public sealed class PerfRecorderTests
     }
 
     [TestMethod]
+    [DataRow(false, null)]
+    [DataRow(true, "dllhost.exe")]
+    public async Task LaunchRequestOfAnAppWithTheUsersWinUIComesFromTheProcessThatStartsIt(bool packaged, string? expected)
+    {
+        await using var recorder = new Recorder(PerfProfileModes.Elevated);
+        string? launcher = null;
+        recorder.Api.RefuseProvider = provider =>
+        {
+            launcher = provider == ShellExecute ? recorder.Api.EnabledScopeName : launcher;
+            return false;
+        };
+        await PerfCaptureService.ArmAsync(await recorder.PrepareAsync(),
+            packaged ? new(PackageFullName: "App_1.0.0.0_x64__abc") : new(ExecutableName: "app.exe"),
+            CancellationToken.None, privateWinUI: new(@"D:\out"));
+
+        Assert.AreEqual(expected, launcher);
+    }
+
+    [TestMethod]
     public async Task ElevatedRecordingOfARunningAppFollowsItsProcess()
     {
         await using var recorder = new Recorder(PerfProfileModes.Elevated, options: new(PerfStackModes.All));

@@ -545,10 +545,12 @@ internal partial class RunCommand
                     if (coordinates.Error is { } coordinateError) { logger.LogWarning("{Message}", coordinateError); }
                     LogSourceExclusions(coordinates.Exclusions);
                 }
+                await PreparePrivateWinUIAsync(new(Path.GetFileName(exePath), new(), exePath, launchArgs, null), isJson, cancellationToken);
                 await PrepareProfileAsync(new(ExecutableName: Path.GetFileName(exePath)), cancellationToken);
 
                 var launchedAfter = DateTime.UtcNow;
-                launched = appLauncherService.LaunchExecutable(exePath, launchArgs, workingDirectory, stdioMode, environment);
+                launched = await StartWithPrivateWinUIAsync(cancellationToken)
+                    ?? appLauncherService.LaunchExecutable(exePath, launchArgs, workingDirectory, stdioMode, environment);
                 await BindProfileAsync(launched.ProcessId, launchedAfter, cancellationToken);
             }
             catch (Exception ex)
