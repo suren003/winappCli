@@ -148,6 +148,136 @@ public class DevToolsAttachListCommandTests : BaseCommandTests
         Assert.IsTrue(command.Parse(["--include-available"]).GetValue(DevToolsListCommand.IncludeAvailableOption));
     }
 
+    [TestMethod]
+    public async Task List_Installed_Json_ListsPackagedWinUi3AppsWithTheirAppIds()
+    {
+        string[] ownWinUi = ["Microsoft.UI.Xaml.dll", "Microsoft.WindowsAppRuntime.dll"];
+        string[] fields = ["aumid", "name", "version", "packageFullName"];
+        string[] expected =
+        [
+            "Fabrikam.Notes_test!App|Notes|1.2.3.4|Fabrikam.Notes_1.2.3.4_x64__test",
+            "Contoso.Suite_test!App|suite|1.2.3.4|Contoso.Suite_1.2.3.4_x64__test",
+            "Contoso.Suite_test!Tools|Suite Tools|1.2.3.4|Contoso.Suite_1.2.3.4_x64__test",
+            "Fabrikam.Sync_test!App|Sync|1.2.3.4|Fabrikam.Sync_1.2.3.4_x64__test",
+        ];
+
+        var exit = await ListInstalledAsync(TestAnsiConsole, ["--json"],
+            // Agent isn't in the Start menu.
+            Installed("Contoso.Suite", "Microsoft.WindowsAppRuntime.1.8", [("App", "Suite.exe"), ("Tools", "Tools.exe"), ("Agent", "Agent.exe")],
+                startMenu: [("Tools", "Suite Tools"), ("App", "suite")]),
+            // Only App brings WinUI 3; Console is another program in the same package.
+            Installed("Fabrikam.Notes", null, [("App", @"ui\Notes.exe"), ("Console", @"cli\notes.exe")],
+                files: [@"ui\Microsoft.UI.Xaml.dll", @"ui\Microsoft.Internal.FrameworkUdk.dll"], startMenu: [("App", "Notes"), ("Console", "Notes Console")]),
+            Installed("Fabrikam.Sync", null, [("App", "Sync.exe")], externalFiles: ownWinUi, startMenu: [("App", "Sync")]),
+            // WinUI 2 has a Microsoft.UI.Xaml.dll too.
+            Installed("Fabrikam.Classic", "Microsoft.UI.Xaml.2.8", [("App", "Classic.exe")], files: ["Microsoft.UI.Xaml.dll"]),
+            Installed("Fabrikam.Fonts", "Microsoft.VCLibs.140.00", [("App", null)]));
+
+        Assert.AreEqual(0, exit);
+        using var document = JsonDocument.Parse(TestAnsiConsole.Output);
+        Assert.AreSequenceEqual(expected, document.RootElement.GetProperty("installedApps").EnumerateArray()
+            .Select(app => string.Join('|', fields.Select(field => app.GetProperty(field).GetString()))).ToArray());
+        Assert.AreEqual(0, document.RootElement.GetProperty("skippedPackages").GetArrayLength());
+    }
+
+    [TestMethod]
+    public async Task List_Installed_NamesPackagesItCantReadAndListsTheRest()
+    {
+        var good = Installed("Contoso.Good", "Microsoft.WindowsAppRuntime.2", [("App", "Good.exe")], startMenu: [("App", "A good app")]);
+        var damaged = Installed("Contoso.Damaged", null, []);
+        File.WriteAllText(Path.Combine(damaged.Folder, "AppxManifest.xml"), "<Package>");
+        var console = new Spectre.Console.Testing.TestConsole();
+        console.Profile.Width = 30;
+
+        var exit = await ListInstalledAsync(console, [],
+            good with { FullName = "Contoso.Removed", Folder = Path.Combine(_tempDirectory.FullName, "removed") },
+            damaged,
+            good with { FullName = "Contoso.Broken", ReadStartMenuEntries = () => throw new System.Runtime.InteropServices.COMException("Element not found.") },
+            good);
+
+        Assert.AreEqual(0, exit);
+        var lines = console.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Assert.HasCount(4, lines, console.Output);
+        Assert.AreEqual("Contoso.Good_test!App  A good app  1.2.3.4", lines[0]);
+        Assert.AreEqual("Skipped Contoso.Broken: Element not found.", lines[1]);
+        Assert.StartsWith("Skipped Contoso.Damaged_1.2.3.4_x64__test: Its AppxManifest.xml is not valid XML.", lines[2]);
+        Assert.StartsWith("Skipped Contoso.Removed: ", lines[3]);
+    }
+
+    [TestMethod]
+    public async Task List_Installed_WithoutWinUiApps_SaysSo()
+    {
+        Assert.AreEqual(0, await ListInstalledAsync(TestAnsiConsole, []));
+        Assert.Contains("No installed WinUI apps found.", TestAnsiConsole.Output);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task List_Installed_WhenWindowsCantListPackages_FailsWithItsReason(bool json)
+    {
+        var handler = InstalledHandler(TestAnsiConsole, () =>
+            throw new System.Runtime.InteropServices.COMException("The service can't be started."));
+        string[] args = json ? ["--installed", "--json"] : ["--installed"];
+
+        Assert.AreEqual(1, await handler.InvokeAsync(GetRequiredService<DevToolsListCommand>().Parse(args)));
+
+        const string message = "Windows can't list your installed apps: The service can't be started.";
+        if (json)
+        {
+            using var document = JsonDocument.Parse(TestAnsiConsole.Output);
+            Assert.AreEqual(message, document.RootElement.GetProperty("error").GetProperty("message").GetString());
+        }
+        else
+        {
+            Assert.AreEqual("Error: " + message, TestAnsiConsole.Output.Trim());
+        }
+    }
+
+    [TestMethod]
+    public void List_Installed_CantBeCombinedWithRunningApps()
+    {
+        var error = GetRequiredService<DevToolsListCommand>().Parse(["--installed", "--include-available"]).Errors.Single();
+        Assert.Contains("--installed can't be combined with --include-available", error.Message);
+    }
+
+    private Task<int> ListInstalledAsync(
+        Spectre.Console.IAnsiConsole console, string[] args, params InstalledWinUiApps.InstalledPackage[] packages) =>
+        InstalledHandler(console, () => packages)
+            .InvokeAsync(GetRequiredService<DevToolsListCommand>().Parse(["--installed", .. args]));
+
+    private static DevToolsListCommand.Handler InstalledHandler(
+        Spectre.Console.IAnsiConsole console, Func<IEnumerable<InstalledWinUiApps.InstalledPackage>> packages) =>
+        new(console, Microsoft.Extensions.Logging.Abstractions.NullLogger<DevToolsListCommand>.Instance,
+            () => throw new AssertFailedException("--installed doesn't look for running apps."), packages);
+
+    /// <summary>Writes a package's folder. Without <paramref name="startMenu"/>, asking for its Start menu entries fails the test.</summary>
+    private InstalledWinUiApps.InstalledPackage Installed(
+        string name, string? dependency, (string Id, string? Executable)[] applications,
+        string[]? files = null, string[]? externalFiles = null, (string Id, string Name)[]? startMenu = null)
+    {
+        var folder = _tempDirectory.CreateSubdirectory(name);
+        File.WriteAllText(Path.Combine(folder.FullName, "AppxManifest.xml"), $"""
+            <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+              <Dependencies>{(dependency is null ? "" : $"<PackageDependency Name=\"{dependency}\" MinVersion=\"1.0.0.0\" />")}</Dependencies>
+              <Applications>
+                {string.Concat(applications.Select(app => $"<Application Id=\"{app.Id}\"{(app.Executable is null ? "" : $" Executable=\"{app.Executable}\"")} />"))}
+              </Applications>
+            </Package>
+            """);
+        var external = externalFiles is null ? null : _tempDirectory.CreateSubdirectory(name + ".files");
+        foreach (var file in (files ?? []).Select(file => Path.Combine(folder.FullName, file))
+            .Concat((externalFiles ?? []).Select(file => Path.Combine(external!.FullName, file))))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, string.Empty);
+        }
+        return new($"{name}_1.2.3.4_x64__test", "1.2.3.4", folder.FullName, external?.FullName ?? string.Empty, () =>
+            startMenu is null
+                ? throw new AssertFailedException($"{name} has no WinUI 3 app, so its Start menu entries aren't needed.")
+                : [.. startMenu.Select(entry => new InstalledWinUiApps.StartMenuEntry($"{name}_test!{entry.Id}", entry.Name))]);
+    }
+
     // WinUI 2 apps and the Windows shell load a Microsoft.UI.Xaml.dll too, so the file name alone offered explorer and
     // Store apps as "ready to attach".
     [TestMethod]

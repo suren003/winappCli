@@ -187,6 +187,10 @@ internal sealed class ExecutionTargetDevToolsRouter(
         }
         if (parsed.CommandResult.Command is DevToolsListCommand)
         {
+            if (parsed.GetValue(DevToolsListCommand.InstalledOption))
+            {
+                throw new InvalidOperationException("--installed lists the apps on this PC and can't be combined with --on sandbox. Run it without --on.");
+            }
             return;
         }
         GuestDevToolsCommandRequest.Validate(parsed);

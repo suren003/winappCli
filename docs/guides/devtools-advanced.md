@@ -1,8 +1,8 @@
 # Advanced DevTools
 
 This page is the reference behind [Inspect a WinUI app with DevTools](devtools.md):
-Windows Sandbox, attaching to a running app, targeting, query rules, comment storage,
-source locations, JSON output, the protocol and troubleshooting.
+Windows Sandbox, attaching to a running app, app IDs of installed apps, targeting, query
+rules, comment storage, source locations, JSON output, the protocol and troubleshooting.
 
 ## Inspect inside Windows Sandbox
 
@@ -96,6 +96,24 @@ winapp run . --devtools headless
 For a custom C++/WinRT startup, delegate `IXamlMetadataProvider` to
 `Microsoft.UI.Xaml.XamlTypeInfo.XamlControlsXamlMetaDataProvider` and merge
 `XamlControlsResources`.
+
+## Find the app ID of an installed app
+
+```powershell
+winapp devtools list --installed
+```
+
+```text
+Microsoft.WindowsNotepad_8wekyb3d8bbwe!App         Notepad          11.2607.14.0
+Microsoft.WinUI3ControlsGallery_8wekyb3d8bbwe!App  WinUI 3 Gallery  2.9.3.0
+```
+
+Each line shows an app's ID (AUMID), name and version. Start an app by its ID with
+`start shell:AppsFolder\<app ID>`.
+
+The list contains the packaged WinUI 3 apps in your Start menu, running or not. A package
+counts when it uses the Windows App SDK runtime or contains its own copy of WinUI 3.
+Unpackaged apps aren't listed. If a package can't be read, the list names it and says why.
 
 ## Target a window or subtree
 
@@ -265,6 +283,10 @@ A new `--scope app` key in an app whose `Application.Resources` is a
 
 `winapp run --json`'s `devTools` fields are listed under [devtools](../usage.md#devtools) in the
 command reference; `source` is `explicit`, `setting`, `default`, `ci`, `option` or `not-winui`.
+
+`devtools list --installed` returns `installedApps`, sorted by name, each with `aumid`,
+`name`, `version` and `packageFullName`. `skippedPackages` has the `packageFullName` and
+`reason` of each package that can't be read; the exit code is still 0.
 
 Live commands return `ok`, `processId` and an `error` object; `attach` and comment
 commands return a string `error`. Check the exit code and `ok`. Elements carry `file`,

@@ -75,7 +75,8 @@ winapp devtools attach --pid <pid> --source-root <project folder>
 
 `--source-root` gives the app its project folder, so in-app comments go to the same store
 as with `winapp run`; an app started without `winapp run` has none. `list` and `attach`
-only take WinUI 3 apps.
+only take WinUI 3 apps. `winapp devtools list --installed` shows installed packaged
+WinUI 3 apps with their app IDs (AUMIDs), running or not, without attaching to them.
 
 Attach also loads the managed agent into a running .NET 8+ app (binding diagnosis,
 Reactor tree/state); read `managedAgent` in `--json` output. Late attach cannot

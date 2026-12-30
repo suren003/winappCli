@@ -6,9 +6,11 @@ using System.CommandLine.Invocation;
 using System.CommandLine.Parsing;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Spectre.Console;
+using WinApp.Cli.Helpers;
 using WinApp.Cli.Services.DevTools;
 
 namespace WinApp.Cli.Commands;
@@ -26,11 +28,17 @@ internal class DevToolsListCommand : Command, IShortDescription, IHelpExamples
     [
         "winapp devtools list",
         "winapp devtools list --include-available",
+        "winapp devtools list --installed",
     ];
 
     internal static Option<bool> IncludeAvailableOption { get; } = new("--include-available")
     {
         Description = "Include running WinUI apps that do not yet have DevTools attached.",
+    };
+
+    internal static Option<bool> InstalledOption { get; } = new("--installed")
+    {
+        Description = "List installed packaged WinUI apps with their app IDs (AUMIDs) instead of attached apps.",
     };
 
     internal static Option<bool> GuestDiscoveryOption { get; } = new("--guest-discovery") { Hidden = true };
@@ -40,17 +48,31 @@ internal class DevToolsListCommand : Command, IShortDescription, IHelpExamples
     {
         Options.Add(WinAppRootCommand.JsonOption);
         Options.Add(IncludeAvailableOption);
+        Options.Add(InstalledOption);
         Options.Add(GuestDiscoveryOption);
+        Validators.Add(result =>
+        {
+            if (result.GetValue(InstalledOption) && result.GetValue(IncludeAvailableOption))
+            {
+                result.AddError("--installed can't be combined with --include-available, which lists running apps. Use one of them.");
+            }
+        });
     }
 
     public class Handler(
         IAnsiConsole ansiConsole,
         ILogger<DevToolsListCommand> logger,
-        Func<IReadOnlyList<int>>? attachedPidLister = null) : AsynchronousCommandLineAction
+        Func<IReadOnlyList<int>>? attachedPidLister = null,
+        Func<IEnumerable<InstalledWinUiApps.InstalledPackage>>? installedPackageLister = null) : AsynchronousCommandLineAction
     {
         public override Task<int> InvokeAsync(ParseResult parseResult, CancellationToken cancellationToken = default)
         {
             var json = parseResult.GetValue(WinAppRootCommand.JsonOption);
+            if (parseResult.GetValue(InstalledOption))
+            {
+                return Task.FromResult(PrintInstalled(json));
+            }
+
             var includeAvailable = parseResult.GetValue(IncludeAvailableOption);
             var guestDiscovery = parseResult.GetValue(GuestDiscoveryOption);
 
@@ -106,6 +128,58 @@ internal class DevToolsListCommand : Command, IShortDescription, IHelpExamples
             }
 
             return Task.FromResult(0);
+        }
+
+        private int PrintInstalled(bool json)
+        {
+            DevToolsInstalledPayload found;
+            try
+            {
+                found = InstalledWinUiApps.Find(installedPackageLister?.Invoke());
+            }
+            catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or IOException)
+            {
+                var message = $"Windows can't list your installed apps: {CliErrorText.Of(ex)}";
+                if (json)
+                {
+                    ansiConsole.Profile.Out.Writer.WriteLine(DevToolsJson.Error(0, message, "internal"));
+                }
+                else
+                {
+                    DevToolsRender.WriteMarkupLine(ansiConsole, $"[red]Error:[/] {Markup.Escape(message)}");
+                }
+                return 1;
+            }
+
+            if (json)
+            {
+                ansiConsole.Profile.Out.Writer.WriteLine(
+                    JsonSerializer.Serialize(found, DevToolsProtocolJsonContext.Default.DevToolsInstalledPayload));
+                return 0;
+            }
+
+            if (found.InstalledApps.Count == 0)
+            {
+                DevToolsRender.WriteMarkupLine(ansiConsole, "[grey]No installed WinUI apps found.[/]");
+            }
+            else
+            {
+                var idWidth = found.InstalledApps.Max(app => app.Aumid.Length);
+                var nameWidth = found.InstalledApps.Max(app => app.Name.Length);
+                foreach (var app in found.InstalledApps)
+                {
+                    DevToolsRender.WriteMarkupLine(ansiConsole,
+                        $"[cyan]{Markup.Escape(app.Aumid.PadRight(idWidth))}[/]  " +
+                        $"[teal]{Markup.Escape(app.Name.PadRight(nameWidth))}[/]  [grey]{app.Version}[/]");
+                }
+            }
+
+            foreach (var package in found.SkippedPackages)
+            {
+                DevToolsRender.WriteMarkupLine(ansiConsole,
+                    $"[yellow]Skipped {Markup.Escape(package.PackageFullName)}: {Markup.Escape(package.Reason)}[/]");
+            }
+            return 0;
         }
 
         // Probe one injected pid: resolve its process name, then best-effort read hello + node count. A tap

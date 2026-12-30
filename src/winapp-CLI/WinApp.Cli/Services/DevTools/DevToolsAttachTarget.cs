@@ -12,7 +12,7 @@ namespace WinApp.Cli.Services.DevTools;
 /// </summary>
 internal static class DevToolsAttachTarget
 {
-    private static readonly string[] WindowsAppSdkModules = ["Microsoft.WindowsAppRuntime.dll", "Microsoft.Internal.FrameworkUdk.dll"];
+    internal static readonly string[] WindowsAppSdkModules = ["Microsoft.WindowsAppRuntime.dll", "Microsoft.Internal.FrameworkUdk.dll"];
 
     /// <summary>Whether `devtools list --include-available` offers the process. Unreadable processes are not offered.</summary>
     public static bool IsCandidate(Process process) =>

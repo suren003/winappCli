@@ -1414,6 +1414,10 @@ show their components, C# call sites and component state. See the
 [DevTools guide](guides/devtools.md) for the workflow, [Reactor apps](guides/devtools-reactor.md) for Reactor components and state, [Advanced DevTools](guides/devtools-advanced.md) for Sandbox, late attach and the protocol, and
 `winapp devtools --help` for available commands.
 
+`winapp devtools list` shows the apps with DevTools attached, or with `--installed` your
+installed WinUI apps and their
+[app IDs](guides/devtools-advanced.md#find-the-app-id-of-an-installed-app).
+
 `winapp run` starts DevTools for a WinUI project; see
 [Turn DevTools on or off](guides/devtools.md#turn-devtools-on-or-off). `winapp config set run.devtools <on|off|headless>`
 sets the default for your user account; see [config](#config).

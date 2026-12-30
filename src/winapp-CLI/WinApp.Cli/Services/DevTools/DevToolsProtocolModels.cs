@@ -40,6 +40,13 @@ internal sealed class DevToolsListPayload
     public List<DevToolsAppInfo> Apps { get; set; } = [];
 }
 
+internal sealed record DevToolsInstalledPayload(
+    IReadOnlyList<DevToolsInstalledApp> InstalledApps, IReadOnlyList<DevToolsSkippedPackage> SkippedPackages);
+
+internal sealed record DevToolsInstalledApp(string Aumid, string Name, string Version, string PackageFullName);
+
+internal sealed record DevToolsSkippedPackage(string PackageFullName, string Reason);
+
 internal sealed class DevToolsAttachPayload
 {
     public bool Ok { get; set; }
@@ -72,6 +79,7 @@ internal sealed class DevToolsAttachPayload
 }
 
 [JsonSerializable(typeof(DevToolsListPayload))]
+[JsonSerializable(typeof(DevToolsInstalledPayload))]
 [JsonSerializable(typeof(DevToolsAttachPayload))]
 [JsonSourceGenerationOptions(
     WriteIndented = true,

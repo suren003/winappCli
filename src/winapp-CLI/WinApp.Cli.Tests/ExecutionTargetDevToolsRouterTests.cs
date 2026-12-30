@@ -84,6 +84,16 @@ public sealed class ExecutionTargetDevToolsRouterTests : BaseCommandTests
     }
 
     [TestMethod]
+    public async Task InstalledApps_AreListedOnlyForThisPc()
+    {
+        await using var backend = new Backend();
+        var parsed = GetRequiredService<WinAppRootCommand>().Parse(["devtools", "list", "--installed", "--on=sandbox", "--json"]);
+        Assert.AreEqual(1, await Router(backend).RouteAsync(parsed, TestContext.CancellationToken));
+        Assert.AreEqual(0, backend.AttachCalls);
+        Assert.Contains("--installed lists the apps on this PC", TestAnsiConsole.Output);
+    }
+
+    [TestMethod]
     [DataRow(false, false, false, "inspect")]
     [DataRow(true, false, false, "inspect")]
     [DataRow(false, true, false, "inspect")]
