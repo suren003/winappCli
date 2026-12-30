@@ -84,6 +84,42 @@ shows one administrator approval (UAC) prompt, and the
 The output directory must be empty. Keep it until you no longer need the evidence,
 and move captures only after stopping them.
 
+## Watch a recording
+
+```powershell
+winapp perf status CAPTURE_ID --follow
+```
+
+This shows once a second what the app uses, until the recording ends:
+
+```text
+                       Working Private
+               Private     set working                           Trace
+Time s   CPU %     MiB     MiB set MiB GPU % Threads Handles       MiB
+   3.2     0.2    56.7   138.8    42.8   0.1      23     795       0.7
+   4.2     1.7    57.7   141.3    45.3   0.8      25     795       2.8
+   5.2     1.1    57.7   142.9    46.8   0.6      25     796       5.3
+```
+
+Ctrl+C closes only this display; the recording continues. `mark` and `stop` work
+from another terminal meanwhile. When the recording ends, the command prints the
+final state and returns the same exit code as `perf status`.
+
+At 100, `CPU %` means that all processors are busy. A `-` means that there is no
+value; CPU use, for example, needs two samples. See
+[Compare process resource cost](#compare-process-resource-cost) for the other
+columns, and for the same values after the recording.
+
+With `--json`, each line is one JSON object:
+
+```json
+{"state":"recording","timeMs":4210.0237,"cpuPercent":1.67,"values":{"privateBytes":60542976,"workingSetBytes":148197376,"threadCount":25,"handleCount":795,"privateWorkingSetBytes":47509504,"gpuPercent":0.79},"traceBytes":3080192}
+```
+
+The last line is different: it is the finished capture, as `perf status --json`
+prints it. A value that Windows can't provide is missing, and `gpuUnavailable` or
+`privateWorkingSetUnavailable` says why.
+
 ## Record startup layout
 
 ```powershell
@@ -341,7 +377,7 @@ Replace element and event IDs with IDs from your results.
 | `calls` | Instrumented operations, longest first; `--family layout` restricts the operation family |
 | `call` | One operation and its execution subtree, selected with `--id`; default depth 2, maximum 4 |
 | `gc` | CLR collection lifetimes and runtime suspension episodes, in time order |
-| `resources` | Process CPU counters, private bytes, working set, thread count, and handle count, in time order |
+| `resources` | Process CPU counters, GPU use, private bytes, working set, private working set, thread count, and handle count, in time order |
 | `components` | Microsoft.UI.Reactor components ranked by exclusive time, with render counts and reasons; see [Find expensive Reactor components](#find-expensive-reactor-components) |
 
 To see the steps of a launch, where the time of one frame went, which functions used the CPU, what
@@ -578,19 +614,27 @@ for the paged timeline, with the same marker/millisecond bounds, `--limit`,
 works when a finalized capture has no usable XAML events or ETL files.
 
 The summary shows first, last, and **maximum observed** private bytes, working set,
-thread count, and handle count within the selected range. Private bytes measure
-private committed memory; working set measures resident memory and can include
-shared pages. These are process costs, not allocation counts or memory attributed
-to XAML, compositor, or driver components.
+private working set, thread count, and handle count within the selected range.
+Private bytes measure private committed memory; working set measures resident memory
+and can include shared pages. The private working set leaves out what other processes
+can share; it is the memory that Task Manager shows for an app. These are process
+costs, not allocation counts or memory attributed to XAML, compositor, or driver
+components.
+
+GPU use is the percentage of the app's busiest GPU engine, as in Task Manager. The
+summary shows the average and the highest sample of the selected range. A PC without
+a GPU, such as many virtual machines, draws with the processor instead; GPU use is
+then `not available`, with the reason.
 
 Summary user/kernel/total CPU milliseconds are differences between the first and
 last samples in the selected range, across all target-process threads. The
 timeline's user/kernel CPU values are cumulative since process creation.
 `firstSampleMs` and `lastSampleMs` identify the actual observed span, relative to
 recording readiness. CPU can exceed elapsed time when multiple cores work
-concurrently. No CPU percentage or per-thread/module attribution is inferred.
+concurrently. This view infers no CPU percentage and no per-thread/module attribution.
 
-Counters exclude child processes. Even an elevated startup capture cannot recover
+Counters exclude child processes, and GPU use excludes what Windows itself draws to
+show the app's window. Even an elevated startup capture cannot recover
 counter snapshots from before binding. Sampling can miss brief memory/thread
 spikes, and process exit can prevent a final sample; observed maxima are not exact
 lifetime peaks. Range boundaries are not interpolated. With fewer than two
@@ -601,6 +645,12 @@ retroactively. A range without samples reports `not-observed`. Failed sampling
 attempts appear as `failedSamples` and `lastError`, without discarding the ETW
 recording. A resource query returns retained samples with a nonzero exit status
 when sampling failures occurred; keep stdout and inspect `coverage.reasons`.
+
+In JSON, samples contain `gpuPercent` and `privateWorkingSetBytes`, and the summary's
+`gpu` and `privateWorkingSet` have their own `availability`. It is `unavailable` with a
+`reason` when Windows can't provide the value, and `not-recorded` in older captures.
+GPU use can also be `not-recorded` in a recording of less than two seconds. A missing
+value never means zero, and it doesn't make the query fail.
 
 ## Separate XAML work from composition submission
 

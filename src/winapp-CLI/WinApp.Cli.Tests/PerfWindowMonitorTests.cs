@@ -193,6 +193,7 @@ public sealed class PerfWindowMonitorTests
     [TestMethod]
     public void MaximumWindowAndResourceEvidenceFitsTheCaptureManifestLimit()
     {
+        const long mostBytesOfAProcess = 128L << 40; // Windows gives a process 128 TiB of addresses.
         var capture = Capture();
         capture.ProcessResources = new()
         {
@@ -201,8 +202,10 @@ public sealed class PerfWindowMonitorTests
                     long.MaxValue - index,
                     double.MaxValue,
                     double.MaxValue,
-                    new(long.MaxValue, long.MaxValue, int.MaxValue, int.MaxValue)))
+                    new(mostBytesOfAProcess, mostBytesOfAProcess, int.MaxValue, int.MaxValue, mostBytesOfAProcess, 99.99)))
                 .ToList(),
+            GpuUnavailable = new string('x', 512),
+            PrivateWorkingSetUnavailable = new string('x', 512),
         };
         for (var index = 0; index < PerfWindowEvidence.MaximumEvents; index++)
         {

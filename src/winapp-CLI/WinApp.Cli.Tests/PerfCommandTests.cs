@@ -570,7 +570,7 @@ public class PerfCommandTests : BaseCommandTests
             Assert.AreEqual(0, await ParseAndInvokeWithCaptureAsync(GetRequiredService<PerfCommand>(),
                 ["analyze", directory.FullName, "--view", "resources"]));
             Assert.Contains("Private MiB", TestAnsiConsole.Output);
-            Assert.Contains("User CPU ms", TestAnsiConsole.Output);
+            Assert.Contains("  Time ms     CPU ms     CPU ms     MiB     MiB set MiB GPU % Threads Handles", TestAnsiConsole.Output);
             Assert.Contains("CPU: 40", TestAnsiConsole.Output);
             capture.ProcessResources.FailedSamples = 1;
             capture.ProcessResources.LastError = "Counter unavailable";

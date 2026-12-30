@@ -94,6 +94,80 @@ public sealed class PerfProcessResourceTests
     }
 
     [TestMethod]
+    public void GpuUseAndPrivateWorkingSetAreSummarizedOverTheSamplesThatHaveThem()
+    {
+        var capture = Capture();
+        capture.ProcessResources!.Samples =
+        [
+            new(1000, 100, 50, new(10, 20, 2, 5, 4)),
+            new(2000, 140, 70, new(30, 40, 8, 9, 6, 10)),
+            new(3000, 160, 90, new(15, 25, 4, 6, 5, 30.6)),
+        ];
+        var summary = PerfResourceSummary.Create(capture, new(0, 3000));
+        Assert.AreEqual(new PerfResourceValues(10, 20, 2, 5, 4), summary.First);
+        Assert.AreEqual(new PerfResourceValues(30, 40, 8, 9, 6, 30.6), summary.MaximumObserved);
+        Assert.AreEqual(new PerfCounterCoverage("observed"), summary.PrivateWorkingSet);
+        Assert.AreEqual(new PerfCounterCoverage("observed", AveragePercent: 20.3), summary.Gpu);
+        Assert.AreEqual(new PerfCounterCoverage("not-observed"), PerfResourceSummary.Create(capture, new(0, 500)).Gpu,
+            "The recording has GPU use, but not in this range.");
+        using var console = new Spectre.Console.Testing.TestConsole();
+        PerfCommand.PrintResources(console, summary);
+        Assert.Contains("GPU use: average 20.3%, highest 30.6% (busiest GPU engine, as in Task Manager).", console.Output);
+    }
+
+    [TestMethod]
+    [DataRow(null, "not-recorded", "not recorded.")]
+    [DataRow("This PC has no GPU.", "unavailable", "not available. This PC has no GPU.")]
+    public void MissingCountersAreNeitherZeroNorAFailure(string? reason, string availability, string text)
+    {
+        // Captures from before these counters have neither values nor reasons.
+        var capture = Capture();
+        capture.ProcessResources!.GpuUnavailable = reason;
+        capture.ProcessResources.PrivateWorkingSetUnavailable = reason;
+        var result = PerfQuery.ExecuteResources(capture, new(View: "resources"));
+        var summary = result.ProcessResources!;
+        Assert.IsTrue(result.Coverage.Complete);
+        Assert.AreEqual(new PerfCounterCoverage(availability, reason), summary.Gpu);
+        Assert.AreEqual(new PerfCounterCoverage(availability, reason), summary.PrivateWorkingSet);
+        Assert.IsNull(summary.MaximumObserved!.GpuPercent);
+        Assert.IsNull(summary.MaximumObserved.PrivateWorkingSetBytes);
+        using var console = new Spectre.Console.Testing.TestConsole();
+        PerfCommand.PrintResources(console, summary);
+        Assert.Contains("GPU use: " + text, console.Output);
+        Assert.Contains("Private working set: " + text, console.Output);
+        Assert.Contains("Private working set MiB             -            -              -", console.Output);
+    }
+
+    [TestMethod]
+    public void GpuUseIsTheBusiestEngineOfTheApp()
+    {
+        PerfGpuEngine[] engines =
+        [
+            new("pid_12_luid_0x00000000_0x0000C5D4_phys_0_eng_0_engtype_3D", 31.237),
+            new("pid_12_luid_0x00000000_0x0000C5D4_phys_0_eng_3_engtype_Copy", 4),
+            new("pid_12_luid_0x00000000_0x0000C5D4_phys_0_eng_5_engtype_VideoDecode", null),
+            new("pid_123_luid_0x00000000_0x0000C5D4_phys_0_eng_0_engtype_3D", 101),
+        ];
+        Assert.AreEqual(new PerfGpuUse(31.24), PerfGpuCounters.Evaluate(engines, 12, []));
+        Assert.AreEqual(new PerfGpuUse(100), PerfGpuCounters.Evaluate(engines, 123, []));
+        Assert.AreEqual(new PerfGpuUse(0), PerfGpuCounters.Evaluate(engines, 1, []), "This app doesn't use the GPU.");
+        Assert.AreEqual(default, PerfGpuCounters.Evaluate([engines[2]], 12, []), "Windows has no value yet.");
+    }
+
+    [TestMethod]
+    public void WindowsSoftwareRendererIsNotAGpu()
+    {
+        string[] softwareAdapters = ["luid_0x00000000_0x00006AF8_"];
+        var software = new PerfGpuEngine("pid_12_luid_0x00000000_0x00006af8_phys_0_eng_0_engtype_3D", 50);
+        var hardware = new PerfGpuEngine("pid_12_luid_0x00000000_0x0000C5D4_phys_0_eng_0_engtype_3D", 7);
+        var otherApp = new PerfGpuEngine("pid_34_luid_0x00000000_0x0000C5D4_phys_0_eng_0_engtype_3D", 9);
+        Assert.AreEqual(new PerfGpuUse(7), PerfGpuCounters.Evaluate([software, hardware], 12, softwareAdapters));
+        Assert.AreEqual(new PerfGpuUse(0), PerfGpuCounters.Evaluate([software, otherApp], 12, softwareAdapters));
+        Assert.AreEqual(new PerfGpuUse(null, "This PC has no GPU that Windows can measure."),
+            PerfGpuCounters.Evaluate([software], 12, softwareAdapters));
+    }
+
+    [TestMethod]
     public void ResourceTimelineRespectsExactJsonByteBudget()
     {
         var capture = Capture();
@@ -134,6 +208,13 @@ public sealed class PerfProcessResourceTests
         resources.Samples = Enumerable.Repeat(new PerfResourceSample(1, 0, 0, new(1, 1, 1, 1)),
             PerfProcessResources.MaximumSamples + 1).ToList();
         Assert.Throws<InvalidDataException>(resources.Validate);
+        resources.Samples = [new(1, 0, 0, new(1, 1, 1, 1, PrivateWorkingSetBytes: -1))];
+        Assert.Throws<InvalidDataException>(resources.Validate);
+        foreach (var gpuPercent in new[] { -0.1, 100.1, double.NaN })
+        {
+            resources.Samples = [new(1, 0, 0, new(1, 1, 1, 1, GpuPercent: gpuPercent))];
+            Assert.Throws<InvalidDataException>(resources.Validate);
+        }
     }
 
     [TestMethod]
@@ -156,6 +237,28 @@ public sealed class PerfProcessResourceTests
     }
 
     [TestMethod]
+    public async Task NativeSamplesHaveGpuUseAndPrivateWorkingSetOrSayWhyNot()
+    {
+        using var process = Process.GetCurrentProcess();
+        using var gpuCounters = new PerfGpuCounters();
+        var resources = new PerfProcessResources();
+        var watch = Stopwatch.StartNew();
+        do
+        {
+            await Task.Delay(300);
+            process.Refresh();
+            resources.Add(process, gpuCounters);
+        }
+        while (resources.Samples[^1].Values.GpuPercent is null && resources.GpuUnavailable is null &&
+            watch.Elapsed < TimeSpan.FromSeconds(20));
+        var values = resources.Samples[^1].Values;
+        Assert.AreNotEqual(values.GpuPercent is null, resources.GpuUnavailable is null, resources.GpuUnavailable);
+        Assert.AreNotEqual(values.PrivateWorkingSetBytes > 0, resources.PrivateWorkingSetUnavailable is not null,
+            resources.PrivateWorkingSetUnavailable);
+        resources.Validate();
+    }
+
+    [TestMethod]
     public void ResourceDocumentRoundTripsAndSummaryTextDistinguishesCpuFromElapsedTime()
     {
         var directory = Directory.CreateTempSubdirectory("WinApp-Resources-");
@@ -163,9 +266,10 @@ public sealed class PerfProcessResourceTests
         {
             var capture = Capture();
             capture.Directory = directory.FullName;
+            capture.ProcessResources!.Samples[2] = new(3000, 160, 90, new(15, 25, 4, 6, 5, 30.5));
             capture.Save();
             var loaded = PerfCaptureDocument.Load(directory.FullName);
-            Assert.AreEqual(capture.ProcessResources!.Samples[1], loaded.ProcessResources!.Samples[1]);
+            Assert.AreSequenceEqual(capture.ProcessResources.Samples, loaded.ProcessResources!.Samples);
             using var console = new Spectre.Console.Testing.TestConsole();
             PerfCommand.PrintResources(console, PerfResourceSummary.Create(loaded, new(0, 3000)));
             Assert.Contains("CPU: 115", console.Output);

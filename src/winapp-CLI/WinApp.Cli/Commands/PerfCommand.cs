@@ -44,11 +44,21 @@ internal sealed partial class PerfCommand : Command, IShortDescription
             {
                 command.Options.Add(name);
             }
+            if (operation == "status")
+            {
+                command.Options.Add(FollowOption);
+            }
             Configure(command);
             command.SetAction(async (parse, token) => await ExecuteAsync(parse, async () =>
             {
                 var markerName = operation == "mark" ? parse.GetRequiredValue(name) : null;
-                var capture = await service.ControlAsync(parse.GetRequiredValue(id), operation, markerName, token);
+                var capture = operation == "status" && parse.GetValue(FollowOption)
+                    ? await FollowAsync(service, console, parse.GetRequiredValue(id), parse.GetValue(WinAppRootCommand.JsonOption), token)
+                    : await service.ControlAsync(parse.GetRequiredValue(id), operation, markerName, token);
+                if (capture is null)
+                {
+                    return 0;
+                }
                 PrintCapture(capture, parse.GetValue(WinAppRootCommand.JsonOption), console, operation, markerName);
                 if (capture.State == "failed")
                 {
@@ -265,7 +275,7 @@ internal sealed partial class PerfCommand : Command, IShortDescription
                     WriteSection(console, "Components");
                 }
                 var columnHeaders = result.View == "resources"
-                    ? $"{"Time ms",10} {"User CPU ms",12} {"Kernel CPU ms",14} {"Private MiB",12} {"Working MiB",12} {"Threads",8} {"Handles",8}"
+                    ? ResourceHeader
                     : result.View == "parsing"
                     ? $"{"Resource",-42} {"Observed ms",11} {"Count",7}"
                     : result.View == "components"
@@ -276,7 +286,7 @@ internal sealed partial class PerfCommand : Command, IShortDescription
                 {
                     if (row.ResourceSample is { } sample)
                     {
-                        console.WriteLine($"{row.TimeMs,10:F2} {sample.UserCpuMs,12:F2} {sample.KernelCpuMs,14:F2} {sample.Values.PrivateBytes / 1048576.0,12:F2} {sample.Values.WorkingSetBytes / 1048576.0,12:F2} {sample.Values.ThreadCount,8} {sample.Values.HandleCount,8}");
+                        console.WriteLine(ResourceRow(row.TimeMs, sample));
                         continue;
                     }
                     if (result.View == "parsing")
@@ -487,13 +497,46 @@ internal sealed partial class PerfCommand : Command, IShortDescription
             return;
         }
         console.WriteLine($"Observed span: {resources.FirstSampleMs:F2}-{resources.LastSampleMs:F2} ms; CPU: {Timing(resources.TotalCpuMs)} ms (user {Timing(resources.UserCpuMs)}, kernel {Timing(resources.KernelCpuMs)}).");
-        console.WriteLine($"{"Metric",-20} {"First",12} {"Last",12} {"Observed max",14}");
-        console.WriteLine($"{"Private MiB",-20} {first.PrivateBytes / 1048576.0,12:F2} {last.PrivateBytes / 1048576.0,12:F2} {maximum.PrivateBytes / 1048576.0,14:F2}");
-        console.WriteLine($"{"Working set MiB",-20} {first.WorkingSetBytes / 1048576.0,12:F2} {last.WorkingSetBytes / 1048576.0,12:F2} {maximum.WorkingSetBytes / 1048576.0,14:F2}");
-        console.WriteLine($"{"Threads",-20} {first.ThreadCount,12} {last.ThreadCount,12} {maximum.ThreadCount,14}");
-        console.WriteLine($"{"Handles",-20} {first.HandleCount,12} {last.HandleCount,12} {maximum.HandleCount,14}");
+        const string columns = "{0,-24} {1,12:F2} {2,12:F2} {3,14:F2}";
+        console.WriteLine(TableRow(columns, "Metric", "First", "Last", "Observed max"));
+        console.WriteLine(TableRow(columns, "Private MiB", MiB(first.PrivateBytes), MiB(last.PrivateBytes), MiB(maximum.PrivateBytes)));
+        console.WriteLine(TableRow(columns, "Working set MiB", MiB(first.WorkingSetBytes), MiB(last.WorkingSetBytes), MiB(maximum.WorkingSetBytes)));
+        console.WriteLine(TableRow(columns, "Private working set MiB", MiB(first.PrivateWorkingSetBytes), MiB(last.PrivateWorkingSetBytes), MiB(maximum.PrivateWorkingSetBytes)));
+        console.WriteLine($"{"Threads",-24} {first.ThreadCount,12} {last.ThreadCount,12} {maximum.ThreadCount,14}");
+        console.WriteLine($"{"Handles",-24} {first.HandleCount,12} {last.HandleCount,12} {maximum.HandleCount,14}");
+        if (resources.PrivateWorkingSet.Availability != "observed")
+        {
+            console.WriteLine("Private working set: " + MissingCounter(resources.PrivateWorkingSet));
+        }
+        console.WriteLine("GPU use: " + (resources.Gpu.AveragePercent is { } average
+            ? $"average {average:F1}%, highest {maximum.GpuPercent:F1}% (busiest GPU engine, as in Task Manager)."
+            : MissingCounter(resources.Gpu)));
         console.WriteLine("Counters cover the bound process only. One-second sampling can miss spikes; CPU spans observed samples, not the entire startup. Timeline CPU values are cumulative since process creation.");
     }
+
+    private static string MissingCounter(PerfCounterCoverage counter) => counter.Availability switch
+    {
+        "unavailable" => "not available. " + counter.Reason,
+        "not-observed" => "no value in this time range.",
+        _ => "not recorded.",
+    };
+
+    private const string ResourceColumns = "{0,9:F2} {1,10:F1} {2,10:F1} {3,7:F1} {4,7:F1} {5,7:F1} {6,5:F1} {7,7} {8,7}";
+
+    private static string ResourceHeader => string.Join('\n',
+        TableRow(ResourceColumns, "", "", "", "", "Working", "Private", "", "", ""),
+        TableRow(ResourceColumns, "", "User", "Kernel", "Private", "set", "working", "", "", ""),
+        TableRow(ResourceColumns, "Time ms", "CPU ms", "CPU ms", "MiB", "MiB", "set MiB", "GPU %", "Threads", "Handles"));
+
+    private static string ResourceRow(double? timeMs, PerfResourceSample sample) => TableRow(ResourceColumns,
+        timeMs, sample.UserCpuMs, sample.KernelCpuMs, MiB(sample.Values.PrivateBytes), MiB(sample.Values.WorkingSetBytes),
+        MiB(sample.Values.PrivateWorkingSetBytes), sample.Values.GpuPercent, sample.Values.ThreadCount, sample.Values.HandleCount);
+
+    /// <summary>Fills a table row. A missing value is shown as a dash.</summary>
+    private static string TableRow(string columns, params object?[] cells) =>
+        string.Format(System.Globalization.CultureInfo.InvariantCulture, columns, [.. cells.Select(cell => cell ?? "-")]).TrimEnd();
+
+    private static double? MiB(long? bytes) => bytes / 1048576.0;
 
     private static string ResourceLabel(string value, int width)
     {

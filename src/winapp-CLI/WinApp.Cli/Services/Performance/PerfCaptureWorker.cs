@@ -34,6 +34,7 @@ internal sealed class PerfCaptureWorker : IDisposable
     private long lastProbe;
     private long lastResourceProbe;
     private long lastWindowProbe;
+    private readonly PerfGpuCounters gpuCounters = new();
 
     private PerfCaptureWorker(
         PerfControlRegistration registration,
@@ -355,7 +356,7 @@ internal sealed class PerfCaptureWorker : IDisposable
             {
                 throw new InvalidOperationException("Process resource sample limit reached.");
             }
-            resources.Samples.Add(PerfProcessResources.Read(target));
+            resources.Add(target, gpuCounters);
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException)
         {
@@ -741,6 +742,7 @@ internal sealed class PerfCaptureWorker : IDisposable
 
     public void Dispose()
     {
+        gpuCounters.Dispose();
         target?.Dispose();
         // A stop that never returned still uses the session's memory.
         if (stopping.IsCompleted)

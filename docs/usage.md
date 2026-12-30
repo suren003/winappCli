@@ -2439,6 +2439,10 @@ For these, Windows shows one UAC prompt. See the
 [performance guide](guides/winui-performance.md) for the
 complete start/mark/stop/query workflow and interpretation limits.
 
+To watch CPU, memory and GPU use while a recording runs, use
+`winapp perf status <id> --follow`; see
+[Watch a recording](guides/winui-performance.md#watch-a-recording).
+
 Use `--view launch` to find the slowest step of a launch, `--view explain` to see where
 the time of one frame went, `--view cpu` to see which functions used the CPU, and
 `--view waits` to see what the UI thread waited for. `--view textures` finds large textures

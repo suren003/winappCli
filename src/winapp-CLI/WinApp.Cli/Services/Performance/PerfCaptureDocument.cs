@@ -236,5 +236,6 @@ internal sealed record PerfCommandError(string Code, string Message, bool Partia
 [JsonSerializable(typeof(PerfAnalysisManifest))]
 [JsonSerializable(typeof(PerfQueryResult))]
 [JsonSerializable(typeof(PerfResourceSample))]
+[JsonSerializable(typeof(PerfLiveStatus))]
 [JsonSerializable(typeof(PerfCommandError))]
 internal sealed partial class PerfJsonContext : JsonSerializerContext;

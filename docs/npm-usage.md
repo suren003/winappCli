@@ -121,6 +121,10 @@ console.log(tree);
 
 Open the target application before inspecting it.
 
+Output arrives when the command ends, not line by line. `perfStatus` with
+`follow: true` therefore resolves only when the recording ends. To show live values,
+run `npx winapp perf status <id> --follow --json` as a child process and read its lines.
+
 `perfAnalyze`, `perfCompare`, and `perfSnapshot` with `json: true` are the
 exceptions to rejecting on a nonzero exit. When a capture is missing some
 evidence, or a series of snapshots ended early, they resolve with `exitCode: 1`

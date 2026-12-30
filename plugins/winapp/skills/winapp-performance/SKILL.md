@@ -51,8 +51,8 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
    collection and suspension intervals, then inspect referenced interval IDs. Use
    element and event views for source and evidence drill-down. Follow `nextOffset`;
    do not dump NDJSON or ETL into context.
-   For overall resource cost, use `--view resources` over the same marker range;
-   see the guide's
+   For overall resource cost (CPU time, memory, GPU use, threads and handles), use
+   `--view resources` over the same marker range; see the guide's
    [process counters](https://github.com/microsoft/WinAppCli/blob/main/docs/guides/winui-performance.md#compare-process-resource-cost).
    For app-side composition, query `--view calls --family composition` and
    `--view events --event DCompDeviceCommit` over the same marker range; see
@@ -116,6 +116,11 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
 - Process CPU counters include all target threads but do not attribute functions,
   modules, or waits. Sampled memory/thread maxima can miss brief spikes; missing
   samples are not zero resource use.
+- `gpu` in the resource summary is the app's busiest GPU engine, not the cost of an
+  element or frame. `unavailable` (for example, no GPU in a virtual machine) and
+  `not-recorded` are not zero use.
+- `winapp perf status <id> --follow` is a live display for people and runs until the
+  recording ends. To check a recording, use `winapp perf status <id> --json`.
 - Trace-local element IDs are not UI Automation selectors.
 - Composition calls are elapsed API scopes, not GPU work or display latency.
   DComp device commits are notifications, not timed or displayed frames; check
