@@ -64,6 +64,17 @@ internal static class AtomicFile
         }
     }
 
+    /// <summary>
+    /// Reads a file that another process may be replacing at the same time. While Windows moves the new file into
+    /// place, it refuses readers that don't allow the file to be deleted.
+    /// </summary>
+    public static string ReadAllText(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
     /// <summary>Copies <paramref name="sourcePath"/> to <paramref name="destinationPath"/> atomically.</summary>
     public static void Copy(string sourcePath, string destinationPath)
     {

@@ -18,10 +18,10 @@ internal sealed record PerfRawEvent(
 /// <summary>Streams ETL records through Windows' native decoder without reflection or TraceEvent.</summary>
 internal static unsafe class PerfEtwReader
 {
-    private sealed class Context(Action<PerfRawEvent> receive, HashSet<Guid> providers, uint pid, CancellationToken token)
+    private sealed class Context(Action<PerfRawEvent> receive, Func<Guid, ushort, bool> wanted, uint pid, CancellationToken token)
     {
         public Action<PerfRawEvent> Receive { get; } = receive;
-        public HashSet<Guid> Providers { get; } = providers;
+        public Func<Guid, ushort, bool> Wanted { get; } = wanted;
         public uint Pid { get; } = pid;
         public CancellationToken Token { get; } = token;
         public Exception? Failure { get; set; }
@@ -33,7 +33,16 @@ internal static unsafe class PerfEtwReader
         string path, int processId, IEnumerable<Guid> providers, Action<PerfRawEvent> receive,
         CancellationToken cancellationToken = default)
     {
-        var context = new Context(receive, providers.ToHashSet(), checked((uint)processId), cancellationToken);
+        var ids = providers.ToHashSet();
+        return Read(path, processId, (provider, _) => ids.Contains(provider), receive, cancellationToken);
+    }
+
+    /// <summary>Reads the events of a process that <paramref name="wanted"/> selects by provider and event ID.</summary>
+    public static (long Frequency, uint EventsLost) Read(
+        string path, int processId, Func<Guid, ushort, bool> wanted, Action<PerfRawEvent> receive,
+        CancellationToken cancellationToken = default)
+    {
+        var context = new Context(receive, wanted, checked((uint)processId), cancellationToken);
         var root = GCHandle.Alloc(context);
         try
         {
@@ -97,7 +106,7 @@ internal static unsafe class PerfEtwReader
         try
         {
             if (record->EventHeader.ProcessId != context.Pid ||
-                !context.Providers.Contains(record->EventHeader.ProviderId))
+                !context.Wanted(record->EventHeader.ProviderId, record->EventHeader.EventDescriptor.Id))
             {
                 return;
             }

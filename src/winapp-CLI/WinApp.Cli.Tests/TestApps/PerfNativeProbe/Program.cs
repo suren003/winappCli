@@ -220,6 +220,13 @@ internal sealed unsafe class LoggingEtwApi(string? path) : IPrivateEtwApi
         Log($"Stop: {(uint)result}; context: {properties->Wnode.Anonymous1.HistoricalContext:X}; mode: {properties->LogFileMode:X}");
         return result;
     }
+
+    public NativeError Flush(ulong handle, char* name, Etw.EVENT_TRACE_PROPERTIES* properties)
+    {
+        var result = NativePrivateEtwApi.Instance.Flush(handle, name, properties);
+        Log($"Flush: {(uint)result}");
+        return result;
+    }
 }
 
 internal sealed record ProbeReport(int Events, int TraceLoggingDecoded, int DecodeErrors,

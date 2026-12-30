@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 using WinApp.Cli.Helpers;
 
@@ -15,6 +16,9 @@ namespace WinApp.Cli.Services.Performance;
 internal sealed class PerfCaptureService(IWinappDirectoryService directories, IAppLauncherService launcher)
 {
     private string RegistryRoot => Path.Join(directories.GetGlobalWinappDirectory().FullName, "perf-control");
+
+    /// <summary>Starts a worker as administrator. Tests replace it, because it can ask for approval.</summary>
+    internal Action<string, string> StartElevatedWorker { get; init; } = LaunchElevatedWorker;
 
     public async Task<PerfControlRegistration> PrepareAsync(string directory, int durationSec, int maxSizeMiB,
         string mode, CancellationToken token)
@@ -39,6 +43,11 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
         using (new FileStream(Path.Join(output.FullName, ".capture-owner"), FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
         }
+        var launchSteps = mode == PerfProfileModes.Elevated ? PerfLaunchSteps.DefaultText : null;
+        if (launchSteps is not null)
+        {
+            AtomicFile.WriteAllText(Path.Join(output.FullName, PerfLaunchSteps.FileName), launchSteps);
+        }
         var id = Guid.NewGuid().ToString("N");
         var registry = new DirectoryInfo(Path.Join(RegistryRoot, id));
         using var identity = WindowsIdentity.GetCurrent();
@@ -51,9 +60,11 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
         using var registryLease = mode == PerfProfileModes.Elevated
             ? PerfCaptureDirectoryLease.Open(registry.FullName) : null;
         var registration = new PerfControlRegistration(id, output.FullName,
-            Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Guid.NewGuid(), durationSec, maxSizeMiB, Mode: mode);
+            Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Guid.NewGuid(), durationSec, maxSizeMiB, Mode: mode,
+            LaunchStepsHash: launchSteps is null ? null : Hash(launchSteps));
         var registrationPath = Path.Join(registry.FullName, "control.json");
-        AtomicFile.WriteAllText(registrationPath, JsonSerializer.Serialize(registration, PerfJsonContext.Default.PerfControlRegistration));
+        var registrationText = JsonSerializer.Serialize(registration, PerfJsonContext.Default.PerfControlRegistration);
+        AtomicFile.WriteAllText(registrationPath, registrationText);
         var capture = new PerfCaptureDocument
         {
             Id = id,
@@ -73,12 +84,17 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
         }
         arguments.Add(PerfCaptureWorker.InternalVerb);
         arguments.Add(registrationPath);
+        if (mode == PerfProfileModes.Elevated)
+        {
+            // While Windows asks for approval, another program could change what is then recorded as administrator.
+            arguments.Add(Hash(registrationText));
+        }
         try
         {
             var commandLine = string.Join(' ', arguments.Select(WindowsCommandLine.EscapeArgument));
             if (mode == PerfProfileModes.Elevated)
             {
-                LaunchElevatedWorker(executable, commandLine);
+                StartElevatedWorker(executable, commandLine);
             }
             else
             {
@@ -126,15 +142,19 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
         "Administrator approval was declined. Accept the prompt to record startup, or use --profile-mode attach to record without elevation.",
         inner);
 
-    /// <summary>Starts an elevated capture's recording before launch, scoped to the app that is about to start.</summary>
+    /// <summary>
+    /// Starts an elevated capture's recording before launch, scoped to the app that is about to start. The launcher is
+    /// the process that will start it; without one, the launch steps before the app's process are not recorded.
+    /// </summary>
     public static Task<PerfCaptureDocument> ArmAsync(PerfControlRegistration registration, PerfEtwScope scope,
-        CancellationToken token) =>
-        PerfControlChannel.SendAsync(registration, new(registration.Credential, "arm", Scope: scope), token);
+        CancellationToken token, PerfProcessIdentity? launcher = null) =>
+        PerfControlChannel.SendAsync(registration, new(registration.Credential, "arm", Scope: scope, Launcher: launcher), token);
 
+    /// <summary>Connects a capture to its app. Pass the launcher only if it started this app.</summary>
     public static Task<PerfCaptureDocument> BindAsync(PerfControlRegistration registration, PerfProcessIdentity target,
-        string startupCoverage, bool debugger, CancellationToken token) =>
+        string startupCoverage, bool debugger, CancellationToken token, PerfProcessIdentity? launcher = null) =>
         PerfControlChannel.SendAsync(registration, new(registration.Credential, "bind", target,
-            StartupCoverage: startupCoverage, DebuggerAttached: debugger), token);
+            StartupCoverage: startupCoverage, DebuggerAttached: debugger, Launcher: launcher), token);
 
     public async Task<PerfCaptureDocument> ControlAsync(string id, string operation, string? name, CancellationToken token)
     {
@@ -156,10 +176,7 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
         ValidateOwnership(registration, capture);
         capture.Worker = registration.Worker;
         capture.Target = registration.Target;
-        if (capture.Finalized && operation == "mark")
-        {
-            throw new InvalidOperationException("Markers require an active capture. This recording has already ended.");
-        }
+        ThrowIfEnded(capture, operation);
         if (capture.Finalized && (operation == "status" ||
             (operation == "stop" && (capture.StopQpc is not null || registration.Worker is null))))
         {
@@ -215,7 +232,7 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
                         .Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal).ToArray();
                 }
                 capture.Save();
-                return capture;
+                return operation == "flush" ? throw new InvalidOperationException(capture.Error, ex) : capture;
             }
         }
         try
@@ -235,7 +252,7 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
 
     internal static PerfCaptureDocument? ReadFinalCapture(PerfControlRegistration registration, string operation)
     {
-        if (operation is not ("status" or "stop" or "mark"))
+        if (operation is not ("status" or "stop" or "mark" or "flush"))
         {
             return null;
         }
@@ -243,20 +260,34 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
         ValidateOwnership(registration, latest);
         latest.Worker = registration.Worker;
         latest.Target = registration.Target;
-        if (latest.Finalized && operation == "mark")
-        {
-            throw new InvalidOperationException("Markers require an active capture. This recording has already ended.");
-        }
+        ThrowIfEnded(latest, operation);
         return latest.Finalized && latest.StopQpc is not null ? latest : null;
     }
 
-    internal static PerfControlRegistration ReadRegistration(string path)
+    private static void ThrowIfEnded(PerfCaptureDocument capture, string operation)
+    {
+        if (capture.Finalized && operation is "mark" or "flush")
+        {
+            throw new InvalidOperationException((operation == "mark" ? "Markers require an active capture. " : "") +
+                "This recording has already ended.");
+        }
+    }
+
+    internal static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+    /// <param name="hash">The hash that the text must have, if winapp gave one.</param>
+    internal static PerfControlRegistration ReadRegistration(string path, string? hash = null)
     {
         if (new FileInfo(path).Length > 16384)
         {
             throw new InvalidDataException("Performance control registration exceeds its size limit.");
         }
-        var registration = JsonSerializer.Deserialize(File.ReadAllText(path), PerfJsonContext.Default.PerfControlRegistration)
+        var text = AtomicFile.ReadAllText(path);
+        if (hash is not null && hash != Hash(text))
+        {
+            throw new InvalidDataException("The performance control registration was changed after winapp wrote it.");
+        }
+        var registration = JsonSerializer.Deserialize(text, PerfJsonContext.Default.PerfControlRegistration)
             ?? throw new InvalidDataException("Empty performance control registration.");
         if (!Guid.TryParseExact(registration.Id, "N", out _) || registration.Credential.Length != 64 ||
             registration.SessionId == Guid.Empty || registration.DurationSec is < 1 or > 300 ||

@@ -16,7 +16,7 @@ internal sealed partial class PerfCommand : Command, IShortDescription
     public string ShortDescription => "Record WinUI timings, GC context, and process counters";
 
     public PerfCommand(PerfCaptureService service, ProfilerQuery profiler, IUiTargetResolver targetResolver, IAnsiConsole console)
-        : base("perf", "Record PID-scoped WinUI 3 ETW, app-side composition activity, and process resource counters without elevation, then query compact offline performance evidence. Raw ETL can contain app data; elapsed timings are not CPU/GPU measurements or display latency.")
+        : base("perf", "Record PID-scoped WinUI 3 ETW, app-side composition activity, and process resource counters without elevation, then query compact offline performance evidence. The recorded trace.etl holds texts from the app, including what is typed into text boxes; elapsed timings are not CPU/GPU measurements or display latency.")
     {
         Options.Add(WinAppRootCommand.JsonOption);
         SetAction(parse =>
@@ -532,6 +532,10 @@ internal sealed partial class PerfCommand : Command, IShortDescription
         }
     }
 
+    internal static string StillStopping(string id) =>
+        "Windows is still closing the trace. The capture is complete at the latest when the app closes.\n" +
+        $"Check it with: winapp perf status {id}";
+
     internal static void PrintCapture(PerfCaptureDocument capture, bool json, IAnsiConsole console,
         string operation, string? markerName = null)
     {
@@ -561,7 +565,7 @@ internal sealed partial class PerfCommand : Command, IShortDescription
                         console.WriteLine($"Added mark {markerName}");
                         break;
                     case "stop":
-                        console.WriteLine("Recording stopped.");
+                        console.WriteLine(capture.State == "stopping" ? StillStopping(capture.Id) : "Recording stopped.");
                         break;
                 }
             }

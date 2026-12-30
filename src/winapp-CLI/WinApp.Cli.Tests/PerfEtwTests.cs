@@ -295,10 +295,14 @@ public sealed class PerfEtwTests
         Assert.IsTrue(trace.Stopped);
     }
 
-    private sealed unsafe class FakeEtwApi : IPrivateEtwApi
+    internal sealed unsafe class FakeEtwApi : IPrivateEtwApi
     {
         public int StartCalls { get; private set; }
         public int EnableCalls { get; private set; }
+        public int FlushCalls { get; private set; }
+        public int TargetPid { get; init; } = Environment.ProcessId;
+        public Func<Guid, bool>? RefuseProvider { get; set; }
+        public List<Guid> EnabledProviders { get; } = [];
         public ulong EnabledHandle { get; private set; }
         public int StopCalls { get; private set; }
         public ulong StoppedHandle { get; private set; }
@@ -335,6 +339,7 @@ public sealed class PerfEtwTests
                 types[i] = parameters->EnableFilterDesc[i].Type;
             }
             EnabledFilterTypes.Add(types);
+            EnabledProviders.Add(*provider);
             if (types.Length > 0 && types[0] is 0x80000008u or 0x80000010u)
             {
                 EnabledScopeName = new string((char*)parameters->EnableFilterDesc[0].Ptr);
@@ -345,9 +350,10 @@ public sealed class PerfEtwTests
             }
             if (types.Length > 0 && types[0] == 0x80000004u)
             {
-                Assert.AreEqual((uint)Environment.ProcessId, *(uint*)parameters->EnableFilterDesc->Ptr);
+                Assert.AreEqual((uint)TargetPid, *(uint*)parameters->EnableFilterDesc->Ptr);
             }
-            return FailClr && *provider == PerfProviders.Clr || FailComposition && *provider == PerfProviders.DirectComposition
+            return FailClr && *provider == PerfProviders.Clr || FailComposition && *provider == PerfProviders.DirectComposition ||
+                RefuseProvider?.Invoke(*provider) == true
                 ? NativeError.ERROR_ACCESS_DENIED : NativeError.ERROR_SUCCESS;
         }
 
@@ -359,6 +365,12 @@ public sealed class PerfEtwTests
             StoppedName = new string(name);
             properties->EventsLost = 7;
             return FailStop ? NativeError.ERROR_ACCESS_DENIED : NativeError.ERROR_SUCCESS;
+        }
+
+        public NativeError Flush(ulong handle, char* name, Etw.EVENT_TRACE_PROPERTIES* properties)
+        {
+            FlushCalls++;
+            return NativeError.ERROR_SUCCESS;
         }
     }
 

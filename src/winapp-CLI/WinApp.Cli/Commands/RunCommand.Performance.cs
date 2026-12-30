@@ -21,11 +21,11 @@ internal partial class RunCommand
     public static Option<string?> ProfileOption { get; } = new("--profile")
     {
         HelpName = "folder",
-        Description = "Record WinUI 3 performance ETW to an empty directory. By default it attaches after the app starts, so early startup events may be missed; use --profile-mode elevated to record startup.",
+        Description = "Record WinUI 3 performance ETW to an empty directory. By default it attaches after the app starts, so early startup events may be missed; use --profile-mode elevated to record startup. The recording holds texts from the app, including what is typed into text boxes.",
     };
     public static Option<string> ProfileModeOption { get; } = new Option<string>("--profile-mode")
     {
-        Description = "With --profile: 'attach' (default) records after the app starts, without elevation. 'elevated' asks for administrator approval (UAC) for the recorder only, and starts recording before launch so startup is captured.",
+        Description = "With --profile: 'attach' (default) records after the app starts, without elevation. 'elevated' asks for administrator approval (UAC) for the recorder only, and starts recording before launch so startup is captured. It also records the names of other programs that open a window meanwhile.",
         DefaultValueFactory = _ => PerfProfileModes.Attach,
     }.AcceptOnlyFromAmong(PerfProfileModes.Attach, PerfProfileModes.Elevated);
     public static Option<int> ProfileDurationOption { get; } = new("--profile-duration-sec")
@@ -197,7 +197,7 @@ internal sealed class PerfRunCapture(PerfCaptureService service, string director
         registration = await service.PrepareAsync(Directory, duration, size, mode, token);
         if (Elevated)
         {
-            capture = await PerfCaptureService.ArmAsync(registration, scope, token);
+            capture = await PerfCaptureService.ArmAsync(registration, scope, token, Winapp());
         }
     }
 
@@ -207,15 +207,22 @@ internal sealed class PerfRunCapture(PerfCaptureService service, string director
         {
             using var target = Process.GetProcessById(checked((int)pid));
             var identity = PerfProcessIdentity.Read(target);
+            var existing = identity.CreationUtc < launchedAfter;
             capture = await PerfCaptureService.BindAsync(registration!, identity,
-                identity.CreationUtc < launchedAfter ? "attached-to-existing; startup not recorded" :
+                existing ? "attached-to-existing; startup not recorded" :
                 Elevated ? "recorded from launch (elevated session)" : "post-launch attachment; early startup may be missing",
-                Debugger, token);
+                Debugger, token, existing ? null : Winapp());
         }
         catch (Exception ex)
         {
             Error = ex.Message;
         }
+    }
+
+    private static PerfProcessIdentity Winapp()
+    {
+        using var process = Process.GetCurrentProcess();
+        return PerfProcessIdentity.Read(process);
     }
 
     public Task StopAsync()
@@ -242,7 +249,8 @@ internal sealed class PerfRunCapture(PerfCaptureService service, string director
             capture = await service.ControlAsync(registration.Id, "stop", null, timeout.Token);
             if (capture.State != "completed")
             {
-                Error ??= capture.Error ?? "The requested performance capture is incomplete.";
+                Error ??= capture.State == "stopping" ? PerfCommand.StillStopping(capture.Id)
+                    : capture.Error ?? "The requested performance capture is incomplete.";
             }
         }
         catch (Exception ex)

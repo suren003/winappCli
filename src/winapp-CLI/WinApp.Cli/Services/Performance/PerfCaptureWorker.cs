@@ -25,6 +25,9 @@ internal sealed class PerfCaptureWorker : IDisposable
     private Process? target;
     private readonly PerfWindowMonitor windowMonitor;
     private long deadline;
+    // Closes the trace. It fails when Windows refused twice; a new attempt replaces it.
+    private Task stopping = Task.CompletedTask;
+    private long? targetExitedAt;
     private long lastProbe;
     private long lastResourceProbe;
     private long lastWindowProbe;
@@ -64,14 +67,14 @@ internal sealed class PerfCaptureWorker : IDisposable
         IPrivateEtwApi? etwApi = null,
         IPerfWindowSnapshotSource? windowSource = null)
     {
-        if (args.Length != 2)
+        if (args.Length is not (2 or 3))
         {
             Console.Error.WriteLine("Performance worker requires a private control registration.");
             return 1;
         }
         try
         {
-            var registration = PerfCaptureService.ReadRegistration(args[1]);
+            var registration = PerfCaptureService.ReadRegistration(args[1], args.ElementAtOrDefault(2));
             using var identity = WindowsIdentity.GetCurrent();
             var elevated = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
             using var directories = elevated || registration.Mode == PerfProfileModes.Elevated
@@ -106,27 +109,17 @@ internal sealed class PerfCaptureWorker : IDisposable
             while (!capture.Finalized)
             {
                 await Task.WhenAny(connection, Task.Delay(100));
-                if (target?.HasExited == true)
-                {
-                    capture.TargetExited = true;
-                    Finish("target-exited");
-                }
-                else if (Stopwatch.GetTimestamp() >= deadline)
-                {
-                    Finish(session is null ? "binding-timeout" : "duration");
-                }
-                else if (session is not null && Directory.EnumerateFiles(capture.Directory, "trace.etl*")
-                    .Sum(p => new FileInfo(p).Length) >= capture.MaxSizeMiB * 1024L * 1024)
-                {
-                    Finish("size-limit");
-                }
+                Advance();
                 if (capture.Finalized)
                 {
                     break;
                 }
-                ProbeRuntime();
-                ProbeResources();
-                ProbeWindows();
+                if (capture.State != "stopping")
+                {
+                    ProbeRuntime();
+                    ProbeResources();
+                    ProbeWindows();
+                }
                 if (!connection.IsCompleted)
                 {
                     continue;
@@ -140,14 +133,14 @@ internal sealed class PerfCaptureWorker : IDisposable
                     PerfControlResponse response;
                     try
                     {
-                        response = Handle(request);
+                        response = await HandleAsync(request);
                     }
                     catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
                     {
                         if (request.Operation is "arm" or "bind" && capture.ReadyQpc is null)
                         {
                             capture.Error = ex.Message;
-                            Finish("binding-failed");
+                            await StopAsync("binding-failed", TimeSpan.FromSeconds(5));
                         }
                         response = new(capture, ex.Message);
                     }
@@ -183,7 +176,11 @@ internal sealed class PerfCaptureWorker : IDisposable
             capture.Error = ex.Message;
             try
             {
-                Finish("worker-error");
+                await StopAsync("worker-error", TimeSpan.FromSeconds(10));
+                if (!capture.Finalized)
+                {
+                    throw new TimeoutException("Windows did not close the trace in time.");
+                }
             }
             catch (Exception stopError)
             {
@@ -195,7 +192,7 @@ internal sealed class PerfCaptureWorker : IDisposable
         }
     }
 
-    private PerfControlResponse Handle(PerfControlRequest request)
+    private async Task<PerfControlResponse> HandleAsync(PerfControlRequest request)
     {
         if (request.Credential is null || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(request.Credential),
             Encoding.UTF8.GetBytes(registration.Credential)))
@@ -208,12 +205,12 @@ internal sealed class PerfCaptureWorker : IDisposable
                 return new(capture);
             case "arm":
                 // An elevated capture starts recording before launch, scoped to the app that is about to start.
-                if (capture.Mode != PerfProfileModes.Elevated || session is not null || request.Scope is null ||
-                    request.Scope.IsPrivate)
+                if (capture.Mode != PerfProfileModes.Elevated || session is not null ||
+                    request.Scope is not { ProcessId: null })
                 {
                     throw new InvalidOperationException("Only an elevated capture can start recording before launch.");
                 }
-                BeginRecording(request.Scope, null);
+                BeginRecording(request.Scope, null, request.Launcher);
                 capture.Save();
                 return new(capture);
             case "bind":
@@ -228,6 +225,7 @@ internal sealed class PerfCaptureWorker : IDisposable
                 capture.Target = request.Target;
                 registration = registration with { Target = request.Target };
                 SaveRegistration();
+                capture.Launcher = request.Launcher;
                 capture.StartupCoverage = request.StartupCoverage ?? capture.StartupCoverage;
                 capture.DebuggerAttached = request.DebuggerAttached;
                 if (!armed)
@@ -252,10 +250,27 @@ internal sealed class PerfCaptureWorker : IDisposable
                 capture.Markers.Add(new(request.Name, Stopwatch.GetTimestamp()));
                 capture.Save();
                 return new(capture);
-            case "stop":
-                capture.TargetExited = target?.HasExited == true;
-                Finish(capture.TargetExited ? "target-exited" : "requested");
+            case "flush":
+                if (capture.State != "recording")
+                {
+                    throw new InvalidOperationException("Only a running recording can write its events to the trace.");
+                }
+                // The session of an app that was attached to writes its events every second.
+                if (capture.Mode == PerfProfileModes.Elevated)
+                {
+                    session!.Flush();
+                }
                 return new(capture);
+            case "stop":
+                if (capture.State != "stopping")
+                {
+                    capture.TargetExited = target?.HasExited == true;
+                }
+                await StopAsync(capture.TargetExited ? "target-exited" : "requested", TimeSpan.FromSeconds(5));
+                return new(capture, stopping.IsFaulted && !capture.Finalized
+                    ? $"Windows refused to end the recording: {stopping.Exception.InnerException!.Message} " +
+                        "The capture is complete when the app closes. Stop the capture again to retry."
+                    : null);
             default:
                 throw new ArgumentException("Unknown performance control operation.");
         }
@@ -361,13 +376,19 @@ internal sealed class PerfCaptureWorker : IDisposable
             "raise --max-size-mib (or --profile-max-size-mib) or shorten the scenario.";
     }
 
-    internal static PerfProviderState EnableProvider(PrivateEtwSession session, PerfProvider provider)
+    internal static PerfProviderState EnableProvider(PrivateEtwSession session, PerfProvider provider,
+        PerfProcessIdentity? launcher = null)
     {
         try
         {
             var filtered = session.Enable(provider.Id,
                 ulong.Parse(provider.Keywords, NumberStyles.HexNumber, CultureInfo.InvariantCulture),
-                provider.Level, provider.EventIds);
+                provider.Level, provider.EventIds, provider.Scope switch
+                {
+                    PerfProviderScope.Launcher => new(ProcessId: launcher!.Pid),
+                    PerfProviderScope.AllProcesses => PerfEtwScope.AllProcesses,
+                    _ => null,
+                });
             return new(provider.Id, "enabled", provider.EventIds is null ? null : filtered);
         }
         catch (Win32Exception ex) when (provider.Optional)
@@ -376,12 +397,23 @@ internal sealed class PerfCaptureWorker : IDisposable
         }
     }
 
-    private void BeginRecording(PerfEtwScope scope, Process? process)
+    private void BeginRecording(PerfEtwScope scope, Process? process, PerfProcessIdentity? launcher = null)
     {
+        if (capture.Mode == PerfProfileModes.Elevated)
+        {
+            var path = Path.Join(capture.Directory, PerfLaunchSteps.FileName);
+            var launchSteps = File.Exists(path) ? PerfLaunchSteps.Read(path) : "";
+            if (registration.LaunchStepsHash is { } hash && hash != PerfCaptureService.Hash(launchSteps))
+            {
+                throw new InvalidOperationException($"'{path}' was changed after winapp wrote it, so nothing was recorded.");
+            }
+            capture.Providers = [.. PerfProviders.Elevated(launchSteps == "" ? [] : PerfLaunchSteps.Parse(launchSteps, path))
+                .Where(p => launcher is not null || p.Scope != PerfProviderScope.Launcher)];
+        }
         var activeSession = StartSession(scope, process);
         foreach (var provider in capture.Providers)
         {
-            capture.ProviderStates.Add(EnableProvider(activeSession, provider));
+            capture.ProviderStates.Add(EnableProvider(activeSession, provider, launcher));
         }
         if (UnfilteredProvidersWarning(capture) is { } unfiltered)
         {
@@ -429,7 +461,8 @@ internal sealed class PerfCaptureWorker : IDisposable
         while (true)
         {
             session = new(capture.SessionName, capture.SessionId, scope,
-                Path.Join(capture.Directory, "trace.etl"), capture.MaxSizeMiB, etwApi);
+                Path.Join(capture.Directory, "trace.etl"), capture.MaxSizeMiB, etwApi,
+                elevated: capture.Mode == PerfProfileModes.Elevated);
             if (session.CanEnable)
             {
                 return session;
@@ -506,7 +539,82 @@ internal sealed class PerfCaptureWorker : IDisposable
         }
     }
 
-    private void Finish(string reason)
+    /// <summary>
+    /// The trace size at which a recording ends. Windows drops what doesn't fit into the maximum size, so this leaves
+    /// room for the events that are still in memory: about two buffers per processor, and what arrives between two checks.
+    /// </summary>
+    internal static long SizeLimit(int maxSizeMiB, string mode)
+    {
+        const long MiB = 1024 * 1024;
+        var buffers = mode == PerfProfileModes.Elevated
+            ? 2L * Environment.ProcessorCount * PrivateEtwSession.SystemBufferKiB * 1024 : 0;
+        return maxSizeMiB * MiB - Math.Min(maxSizeMiB * MiB / 4, buffers + 4 * MiB);
+    }
+
+    /// <summary>Ends the recording when it's time to, and completes the capture when its trace is closed.</summary>
+    private void Advance()
+    {
+        if (capture.State != "stopping")
+        {
+            if (target?.HasExited == true)
+            {
+                capture.TargetExited = true;
+                BeginStop("target-exited");
+            }
+            else if (Stopwatch.GetTimestamp() >= deadline)
+            {
+                BeginStop(session is null ? "binding-timeout" : "duration");
+            }
+            else if (session is not null && Directory.EnumerateFiles(capture.Directory, "trace.etl*")
+                .Sum(p => new FileInfo(p).Length) >= SizeLimit(capture.MaxSizeMiB, capture.Mode))
+            {
+                BeginStop("size-limit");
+            }
+            return;
+        }
+        if (target?.HasExited == true)
+        {
+            targetExitedAt ??= Stopwatch.GetTimestamp();
+        }
+        if (stopping.IsCompletedSuccessfully)
+        {
+            Complete();
+        }
+        else if (stopping.IsFaulted && (capture.Mode == PerfProfileModes.Elevated || capture.Error is not null))
+        {
+            capture.Error = (capture.Error is null ? "" : capture.Error + "; ") +
+                "stop failed: " + stopping.Exception.InnerException!.Message;
+            if (capture.Mode == PerfProfileModes.Elevated)
+            {
+                capture.Error += $" The next elevated capture stops it, or run 'logman stop {capture.SessionName} -ets' as administrator.";
+            }
+            Complete();
+        }
+        // The session of an app that was attached to ends with the app. A crashed app can stay frozen for error
+        // reporting before that. A stop that still waits then has a moment to report lost events.
+        else if (targetExitedAt is { } exited &&
+            (stopping.IsFaulted || Stopwatch.GetElapsedTime(exited) > TimeSpan.FromSeconds(10)))
+        {
+            Complete();
+        }
+    }
+
+    /// <summary>Ends the recording, or tries again if Windows refused before, and waits a limited time for the trace.</summary>
+    private async Task StopAsync(string reason, TimeSpan timeout)
+    {
+        if (capture.State != "stopping")
+        {
+            BeginStop(reason);
+        }
+        else if (stopping.IsFaulted)
+        {
+            StopSession();
+        }
+        await Task.WhenAny(stopping, Task.Delay(timeout));
+        Advance();
+    }
+
+    private void BeginStop(string reason)
     {
         if (target?.HasExited == false)
         {
@@ -517,13 +625,28 @@ internal sealed class PerfCaptureWorker : IDisposable
         capture.State = "stopping";
         capture.StopReason = reason;
         capture.Save();
+        StopSession();
+    }
+
+    // Windows can take long to close a trace, so the worker answers requests meanwhile.
+    private void StopSession() => stopping = session is not { } active ? Task.CompletedTask : Task.Run(async () =>
+    {
         try
         {
-            session?.Stop();
+            active.Stop();
         }
-        catch (Win32Exception) when (session is { Stopped: false } && TargetExitsSoon())
+        catch (Win32Exception)
         {
-            // A crashing app can stay frozen for error reporting; its private session ends with the process.
+            await Task.Delay(500);
+            active.Stop();
+        }
+    });
+
+    private void Complete()
+    {
+        if (session is { Stopped: false } && target?.HasExited == true && capture.Mode == PerfProfileModes.Attach &&
+            capture.Error is null)
+        {
             capture.TargetExited = true;
             capture.StopReason = "target-exited";
         }
@@ -536,9 +659,6 @@ internal sealed class PerfCaptureWorker : IDisposable
         SetFinalState(capture, session?.Stopped == true);
         capture.Save();
     }
-
-    private bool TargetExitsSoon() =>
-        capture.Mode == PerfProfileModes.Attach && target is not null && target.WaitForExit(TimeSpan.FromSeconds(30));
 
     internal static void SetFinalState(PerfCaptureDocument capture, bool sessionStopped)
     {
@@ -559,7 +679,11 @@ internal sealed class PerfCaptureWorker : IDisposable
     public void Dispose()
     {
         target?.Dispose();
-        session?.Dispose();
+        // A stop that never returned still uses the session's memory.
+        if (stopping.IsCompleted)
+        {
+            session?.Dispose();
+        }
     }
 
     private void SaveRegistration() => Helpers.AtomicFile.WriteAllText(registrationPath,

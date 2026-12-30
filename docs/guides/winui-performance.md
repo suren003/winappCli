@@ -9,7 +9,8 @@ Use the returned capture ID with `winapp perf status` or `winapp perf stop`.
 The default recording lasts 30 seconds and allows 512 MiB of raw ETL. Override
 these with `--profile-duration-sec` (1-300) and `--profile-max-size-mib` (1-1024).
 UI-heavy scenarios such as repeated page navigation can record several MiB per
-second. If a recording stops with stop reason `size-limit` before your scenario
+second. A recording ends with stop reason `size-limit` shortly before it reaches
+the limit, so that its last events still fit. If that happens before your scenario
 ends, raise the size limit or shorten the scenario.
 Without `--detach`, `run` continues waiting for the app after recording finishes.
 Stopping a recording never closes the app.
@@ -66,7 +67,9 @@ The corresponding limit options are `--duration-sec` and
 `--max-size-mib`. A recording also stops when the target exits or its size limit
 is reached. Use `winapp perf status CAPTURE_ID` to check whether a background
 recording is still running or has ended, including its stop reason and any final
-errors, without stopping it. `stop` is repeatable.
+errors, without stopping it. `stop` is repeatable. If Windows needs more than a few
+seconds to close the trace, `stop` says so and `status` reports `stopping`. The
+capture is then complete at the latest when the app closes.
 If a worker disappears, status reports failure rather than success. A later
 `stop` attempts cleanup only when the recorded process and ETW session identities
 still match. Unknown loss remains unknown after recovery.
@@ -90,6 +93,8 @@ To record startup, add `--profile-mode elevated`. Windows shows one
 administrator approval (UAC) prompt for the recorder; your app still runs
 unelevated under your account. The recording starts before launch and
 `Profile.StartupCoverage` reports `recorded from launch (elevated session)`.
+It also has the steps around the launch, such as when the window was shown, and
+window focus changes.
 Do not add startup delays or replace a generated `Main` to capture startup.
 
 Choose an empty output directory on a local drive, without symbolic links or
@@ -101,6 +106,8 @@ with `--profile-mode attach`.
 
 Elevated recording is limited to the launched app's package (packaged apps) or
 executable name (unpackaged apps), and analysis keeps only the launched process.
+Windows reports two things for every program: which one shows its first window, and
+which one gets the focus. See [what a recording holds](#files-privacy-and-troubleshooting).
 Other instances of the same app that run during the recording also count
 toward `--profile-max-size-mib`. If the UAC prompt is declined, `run` fails
 before launching; rerun without `--profile-mode elevated` to record after launch.
@@ -524,6 +531,7 @@ composition work, GPU execution, displayed FPS, or input-to-display latency.
 `capture.json` records identity, runtime provenance, limits, markers, bounded
 window state transitions, process counter samples, actual ETL filenames, and
 stop/loss information. The standard `trace.etl` files are the raw evidence.
+An elevated recording also keeps `markers.json`, the launch steps it looked for.
 Windows tools such as WPA or PerfView may need manifests matching the recorded
 WinUI runtime to interpret legacy events.
 
@@ -536,16 +544,25 @@ The views that use WinUI Profiler keep [their own folder](winui-profiler-views.m
 `profiler`.
 
 Recording uses the target PID and native XAML, XAML diagnostics, XAML operational,
-and Controls.Perf providers, plus optional CLR GC, DirectComposition, and Reactor
-(`Microsoft-UI-Reactor-Perf`, render passes, component renders, and memo skips only) events. Controls.Debug, kernel
-tracing, CPU sampling, and EventPipe are not enabled. Where Windows rejects a
+and Controls.Perf providers, plus optional XAML-Profiler, Microsoft.UI.Xaml.Controls,
+CLR GC, DirectComposition, and Reactor
+(`Microsoft-UI-Reactor-Perf`, render passes, component renders, and memo skips only) events.
+Elevated recordings add window focus changes and the sources listed in `markers.json`.
+Controls.Debug, kernel tracing, CPU sampling, and EventPipe are not enabled. Where Windows rejects a
 narrower event-ID filter, PID filtering stays enabled and the corresponding
 `providerStates` entry has `eventIdFilterApplied: false`.
 That fallback can record additional informational GC, composition, or XAML diagnostics data
 and increase overhead.
 
-Raw ETL and metadata can contain names, source paths, URIs, resource keys, and
-messages. Window evidence does not read window titles, UI text, or input values.
+`trace.etl` holds texts from your app: labels, item names, what someone typed into a
+text box, element names, source paths, URIs, resource keys, and messages. Window
+evidence does not read window titles, UI text, or input values.
+
+A recording without administrator rights holds nothing about other programs. An
+elevated recording also has other running copies of your app, the names of programs
+that show their first window meanwhile, and the process and thread IDs of window
+focus changes.
+
 Keep captures local and review them before sharing. A filtered query does not
 sanitize the raw files.
 

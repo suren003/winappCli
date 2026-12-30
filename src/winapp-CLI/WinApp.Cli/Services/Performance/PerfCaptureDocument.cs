@@ -33,7 +33,11 @@ internal sealed record PerfSnapshotNote(string Name, string File,
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowReadingFromString)] long EndQpc);
 
 internal sealed record PerfProvider(Guid Id, string Name, string Keywords, byte Level, ushort[]? EventIds = null,
-    bool Optional = false);
+    bool Optional = false)
+{
+    [JsonIgnore]
+    public PerfProviderScope Scope { get; init; }
+}
 internal sealed record PerfProviderState(Guid Id, string State, bool? EventIdFilterApplied, string? Error = null);
 internal sealed record PerfRuntime(string Path, string? FileVersion, string? ProductVersion, string? Architecture);
 
@@ -102,7 +106,7 @@ internal sealed class PerfCaptureDocument
         {
             throw new InvalidDataException("A capture.json file of at most 256 KiB is required.");
         }
-        var json = File.ReadAllText(file.FullName);
+        var json = AtomicFile.ReadAllText(file.FullName);
         var capture = JsonSerializer.Deserialize(json, PerfJsonContext.Default.PerfCaptureDocument)
             ?? throw new InvalidDataException("Empty capture manifest.");
         using (var document = JsonDocument.Parse(json))
@@ -138,11 +142,19 @@ internal static partial class PerfProviders
     public static readonly Guid Controls = new("F55F7011-988D-4674-A724-E01B39DC7AF6");
     public static readonly Guid Clr = new("e13c0d23-ccbc-4e12-931b-d9cc2eee27e4");
     public static readonly Guid DirectComposition = new("c44219d0-f344-11df-a5e2-b307dfd72085");
+    public static readonly Guid XamlProfiler = new("b3f4d2db-9f31-4f20-a04a-b9b16d5961a1");
+    // The ID that earlier WinUI versions use for the same source.
+    public static readonly Guid XamlProfilerEarlier = new("a1b2c3d4-e5f6-4a5b-9c8d-7e6f5a4b3c2d");
+    public static readonly Guid ControlsTelemetry = new("21e0ae07-56a7-55b5-12f9-011e6bc08cca");
+    public static readonly Guid Direct3D11 = new("db6f6ddb-ac77-4e88-8253-819df9bbf140");
+    public static readonly Guid DxgKrnl = new("802ec45a-1e99-4b83-9920-87c98277ba9d");
+    public static readonly Guid Win32k = new("8c416c79-d49b-4f01-a467-e56d3aa8234c");
     // Microsoft-UI-Reactor-Perf: TraceLogging render spans from Microsoft.UI.Reactor apps. Apps that do not
     // register it write nothing, so enabling it is harmless for other apps.
     public static readonly Guid Reactor = new("0902a96c-4e92-5b91-4d2b-5a8058055c78");
 
-    public static readonly PerfProvider[] All =
+    /// <summary>The event sources, and of them the event IDs, that the analysis reads.</summary>
+    public static readonly PerfProvider[] Analyzed =
     [
         new(Xaml, "Microsoft-Windows-XAML", "fffffffffff295d5", 5),
         new(Operational, "Microsoft.UI.Xaml", "ffffffffffffffff", 5),
@@ -154,6 +166,15 @@ internal static partial class PerfProviders
             [2, 3, 4, 5, 10, 11, 25], Optional: true),
         // Pass (0x1) and Component (0x2) spans at informational level; the verbose child-list and state keywords stay off.
         new(Reactor, "Microsoft-UI-Reactor-Perf", "3", 4, Optional: true),
+    ];
+
+    /// <summary>The event sources of a recording without administrator rights.</summary>
+    public static readonly PerfProvider[] All =
+    [
+        .. Analyzed,
+        new(XamlProfiler, "Microsoft-Windows-XAML-Profiler", "ffffffffffffffff", 5, Optional: true),
+        new(XamlProfilerEarlier, "Microsoft-Windows-XAML-Profiler", "ffffffffffffffff", 5, Optional: true),
+        new(ControlsTelemetry, "Microsoft.UI.Xaml.Controls", "ffffffffffffffff", 5, Optional: true),
     ];
 }
 
@@ -167,11 +188,11 @@ internal static class PerfProfileModes
 
 internal sealed record PerfControlRequest(string Credential, string Operation,
     PerfProcessIdentity? Target = null, string? Name = null, string? StartupCoverage = null, bool DebuggerAttached = false,
-    PerfEtwScope? Scope = null);
+    PerfEtwScope? Scope = null, PerfProcessIdentity? Launcher = null);
 internal sealed record PerfControlResponse(PerfCaptureDocument? Capture, string? Error = null);
 internal sealed record PerfControlRegistration(string Id, string Directory, string Credential,
     Guid SessionId, int DurationSec, int MaxSizeMiB, PerfProcessIdentity? Worker = null, PerfProcessIdentity? Target = null,
-    string Mode = PerfProfileModes.Attach);
+    string Mode = PerfProfileModes.Attach, string? LaunchStepsHash = null);
 internal sealed record PerfCommandError(string Code, string Message, bool PartialOutput);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

@@ -34,6 +34,7 @@ public class PerfCommandTests : BaseCommandTests
     [DataRow("start", "recording", null, "Capture ID: capture-id\nStop: winapp perf stop capture-id\n")]
     [DataRow("mark", "recording", null, "Added mark scenario-start\n")]
     [DataRow("stop", "completed", "requested", "Recording stopped.\n")]
+    [DataRow("stop", "stopping", "requested", "Windows is still closing the trace. The capture is complete at the latest when \nthe app closes.\nCheck it with: winapp perf status capture-id\n")]
     [DataRow("status", "recording", null, "Capture state: recording.\n")]
     [DataRow("status", "completed", "duration-limit", "Capture state: completed.\nStop reason: duration-limit.\n")]
     [DataRow("status", "failed", "worker-failed", "Capture state: failed.\nStop reason: worker-failed.\n")]

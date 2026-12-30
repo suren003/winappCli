@@ -16,7 +16,9 @@ namespace WinApp.Cli.Services.Performance;
 /// </summary>
 internal sealed record PerfEtwScope(int? ProcessId = null, string? ExecutableName = null, string? PackageFullName = null)
 {
-    public bool IsPrivate => ProcessId is not null;
+    /// <summary>No process filter. Only a single event source of an elevated session can use it.</summary>
+    public static PerfEtwScope AllProcesses { get; } = new();
+
     public bool IsEmpty => ProcessId is null && string.IsNullOrWhiteSpace(PackageFullName ?? ExecutableName);
 }
 
@@ -28,6 +30,7 @@ internal sealed unsafe class PrivateEtwSession : IDisposable
     private const uint PackageIdFilterType = 0x80000010;
     private const uint PrivateLoggerMode = 0x800;
     private const uint SequentialFileMode = 1;
+    internal const int SystemBufferKiB = 256;
     private const int StringBytes = 2048;
     private EVENT_TRACE_PROPERTIES_V2* properties;
     private EVENT_FILTER_DESCRIPTOR* filter;
@@ -51,7 +54,7 @@ internal sealed unsafe class PrivateEtwSession : IDisposable
     }
 
     public PrivateEtwSession(string name, Guid sessionId, PerfEtwScope scope, string outputPath, int maximumSizeMiB,
-        IPrivateEtwApi? api = null)
+        IPrivateEtwApi? api = null, bool elevated = false)
     {
         if (scope.IsEmpty)
         {
@@ -73,6 +76,8 @@ internal sealed unsafe class PrivateEtwSession : IDisposable
         Name = name;
         SessionId = sessionId;
         this.api = api ?? NativePrivateEtwApi.Instance;
+        // A private logger runs inside the target process, so its scope is part of the session.
+        var isPrivate = scope.ProcessId is not null && !elevated;
         try
         {
             properties = (EVENT_TRACE_PROPERTIES_V2*)NativeMemory.AllocZeroed(
@@ -82,18 +87,25 @@ internal sealed unsafe class PrivateEtwSession : IDisposable
             properties->Wnode.Guid = sessionId;
             properties->Wnode.ClientContext = 1;
             properties->Wnode.Flags = 0x00020000 | 0x00800000;
-            properties->BufferSize = 64;
-            properties->MinimumBuffers = 32;
-            properties->MaximumBuffers = 256;
             properties->MaximumFileSize = (uint)maximumSizeMiB;
-            properties->LogFileMode = scope.IsPrivate ? PrivateLoggerMode | SequentialFileMode : SequentialFileMode;
-            properties->FlushTimer = 1;
             properties->Anonymous2.V2Control = 2;
-            if (scope.IsPrivate)
+            if (isPrivate)
             {
-                // A private logger runs inside the target process, so its scope is part of the session.
+                properties->BufferSize = 64;
+                properties->MinimumBuffers = 32;
+                properties->MaximumBuffers = 256;
+                properties->LogFileMode = PrivateLoggerMode | SequentialFileMode;
+                properties->FlushTimer = 1;
                 properties->FilterDescCount = 1;
                 properties->FilterDesc = filter;
+            }
+            else
+            {
+                // Many sources of several processes write into one file. Full buffers go to disk; Flush writes the rest.
+                properties->BufferSize = SystemBufferKiB;
+                properties->MinimumBuffers = 64;
+                properties->MaximumBuffers = 512;
+                properties->LogFileMode = SequentialFileMode;
             }
             properties->LoggerNameOffset = (uint)sizeof(EVENT_TRACE_PROPERTIES_V2);
             properties->LogFileNameOffset = properties->LoggerNameOffset + StringBytes;
@@ -146,18 +158,41 @@ internal sealed unsafe class PrivateEtwSession : IDisposable
         return descriptor;
     }
 
-    public bool Enable(Guid provider, ulong keywords, byte level = 5, ushort[]? eventIds = null)
+    /// <summary>Turns on an event source, for the session's processes unless <paramref name="scope"/> says otherwise.</summary>
+    public bool Enable(Guid provider, ulong keywords, byte level = 5, ushort[]? eventIds = null, PerfEtwScope? scope = null)
     {
         ObjectDisposedException.ThrowIf(properties == null || !active, this);
         if (!CanEnable)
         {
             throw new PerfEtwTargetNotReadyException();
         }
-        var scopeCount = filter is null ? 0u : 1u;
-        var descriptors = stackalloc EVENT_FILTER_DESCRIPTOR[2];
-        if (filter is not null)
+        if (scope is null)
         {
-            descriptors[0] = *filter;
+            return Enable(provider, keywords, level, eventIds, filter);
+        }
+        if (scope.IsEmpty)
+        {
+            return Enable(provider, keywords, level, eventIds, processes: null);
+        }
+        var processes = CreateScopeFilter(scope, out var data);
+        try
+        {
+            return Enable(provider, keywords, level, eventIds, processes);
+        }
+        finally
+        {
+            NativeMemory.Free(processes);
+            NativeMemory.Free(data);
+        }
+    }
+
+    private bool Enable(Guid provider, ulong keywords, byte level, ushort[]? eventIds, EVENT_FILTER_DESCRIPTOR* processes)
+    {
+        var scopeCount = processes is null ? 0u : 1u;
+        var descriptors = stackalloc EVENT_FILTER_DESCRIPTOR[2];
+        if (processes is not null)
+        {
+            descriptors[0] = *processes;
         }
         var parameters = new ENABLE_TRACE_PARAMETERS
         {
@@ -197,6 +232,17 @@ internal sealed unsafe class PrivateEtwSession : IDisposable
             $"EnableTraceEx2({provider})");
         return false;
     }
+
+    /// <summary>Writes the events recorded so far to the trace file.</summary>
+    public void Flush()
+    {
+        ObjectDisposedException.ThrowIf(properties == null || !active, this);
+        fixed (char* name = Name)
+        {
+            Check(api.Flush(handle, name, (EVENT_TRACE_PROPERTIES*)properties), "ControlTrace(FLUSH)");
+        }
+    }
+
     public void Stop()
     {
         if (!active)
@@ -322,6 +368,7 @@ internal unsafe interface IPrivateEtwApi
 {
     WIN32_ERROR Start(ulong* handle, char* name, EVENT_TRACE_PROPERTIES* properties);
     WIN32_ERROR Enable(ulong handle, Guid* provider, byte level, ulong keywords, ENABLE_TRACE_PARAMETERS* parameters);
+    WIN32_ERROR Flush(ulong handle, char* name, EVENT_TRACE_PROPERTIES* properties);
     WIN32_ERROR Stop(ulong handle, char* name, EVENT_TRACE_PROPERTIES* properties);
 }
 
@@ -334,6 +381,9 @@ internal sealed unsafe class NativePrivateEtwApi : IPrivateEtwApi
 
     public WIN32_ERROR Enable(ulong handle, Guid* provider, byte level, ulong keywords, ENABLE_TRACE_PARAMETERS* parameters) =>
         PInvoke.EnableTraceEx2(handle, provider, 1, level, keywords, 0, 5000, parameters);
+
+    public WIN32_ERROR Flush(ulong handle, char* name, EVENT_TRACE_PROPERTIES* properties) =>
+        PInvoke.ControlTrace(handle, name, properties, EVENT_TRACE_CONTROL.EVENT_TRACE_CONTROL_FLUSH);
 
     public WIN32_ERROR Stop(ulong handle, char* name, EVENT_TRACE_PROPERTIES* properties) =>
         PInvoke.ControlTrace(handle, name, properties, EVENT_TRACE_CONTROL.EVENT_TRACE_CONTROL_STOP);

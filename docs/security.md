@@ -174,6 +174,13 @@ Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModel
 
 Turning Developer Mode off does not remove trusted certificates or already-installed packages — see [Removing a trusted certificate](#removing-a-trusted-certificate).
 
+## Performance recordings
+
+[`winapp perf` and `winapp run --profile`](guides/winui-performance.md) write a recording into a folder you choose. It stays on your machine.
+
+- `trace.etl` holds texts from your app, such as labels, item names, and what someone typed into a text box. Check a recording before you share it.
+- `--profile-mode elevated` asks for administrator approval for winapp's recorder only; your app still runs under your account. Such a recording also holds the names of other programs that show their first window meanwhile.
+
 ## WinUI Profiler
 
 Some [`winapp perf`](guides/winui-profiler-views.md) commands need WinUI Profiler, which has no signed release yet. After you allow it, winapp builds it on your machine:

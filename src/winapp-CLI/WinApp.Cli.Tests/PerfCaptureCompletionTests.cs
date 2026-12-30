@@ -86,6 +86,33 @@ public class PerfCaptureCompletionTests
     }
 
     [TestMethod]
+    public void CaptureFilesAreReadableWhileTheWorkerReplacesThem()
+    {
+        var directory = Directory.CreateTempSubdirectory("WinApp-Perf-Replaced-");
+        try
+        {
+            var capture = Capture();
+            capture.Directory = directory.FullName;
+            capture.Save();
+            var control = Path.Join(directory.FullName, "control.json");
+            File.WriteAllText(control, JsonSerializer.Serialize(new(capture.Id, directory.FullName, new string('a', 64),
+                capture.SessionId, 30, 128), PerfJsonContext.Default.PerfControlRegistration));
+            using var movedCapture = HoldLikeARename(Path.Join(directory.FullName, "capture.json"));
+            using var movedControl = HoldLikeARename(control);
+
+            Assert.AreEqual(capture.Id, PerfCaptureDocument.Load(directory.FullName).Id);
+            Assert.AreEqual(capture.Id, PerfCaptureService.ReadRegistration(control).Id);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+
+        static FileStream HoldLikeARename(string path) => new(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.DeleteOnClose);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task ControlConnectionAcceptsOnlyTheUserSid(bool administratorOwner)

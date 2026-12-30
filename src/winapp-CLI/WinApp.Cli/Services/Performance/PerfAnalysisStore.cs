@@ -153,7 +153,7 @@ internal static class PerfAnalysisStore
             {
                 var sourceRecord = 0;
                 var clock = PerfEtwReader.Read(Path.Join(capture.Directory, file), capture.Target!.Pid,
-                    capture.Providers.Select(p => p.Id), raw =>
+                    PerfProviders.AnalyzedEvents(capture.Providers), raw =>
                     {
                         sourceRecord++;
                         if (++manifest.TargetRecords >= 5_000_000)

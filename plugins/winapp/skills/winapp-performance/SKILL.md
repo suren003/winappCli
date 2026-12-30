@@ -22,7 +22,9 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
 4. Mark the beginning with `winapp perf mark <id> --name scenario-start --json`,
    drive a short repeatable scenario with verified UI selectors, wait for its
    visible outcome, then run `winapp perf mark <id> --name scenario-end --json`.
-5. Run `winapp perf stop <id> --json` before closing the app.
+5. Run `winapp perf stop <id> --json` before closing the app. If `state` is `stopping`,
+   Windows is still closing the trace: check `winapp perf status <id> --json` until it
+   is `completed` or `failed`, and close the app if that takes longer than a minute.
 6. Start with
    `winapp perf analyze <directory> --from-marker scenario-start --to-marker scenario-end --json`
    to find observed response delays and compare primary-UI-thread activity, parsed resources and operation rankings. For a response-delay investigation, take `fromMs` and `toMs` from `windowExperience.responseDelays` and use `--from-ms`/`--to-ms` on subsequent summary, layout-call and GC queries. This narrows the investigation without assuming a root cause. The list previews the 10 longest intervals; check `responseDelaysOmitted`, narrow the range, and increase `--max-bytes` if `byteBudgetLimited`. Without observed delays, retain long-call candidates rather than declaring the app smooth. Use `--view parsing` over the same range when the parsing preview needs full paging. For scrolling or frame-work investigations, query
@@ -103,5 +105,7 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
   missing events are not zero pauses. Background GC duration is not suspension time,
   and overlapping runtime suspension is not proof that GC blocked the native UI.
 - Keep raw captures local unless the user has reviewed and authorized sharing them.
+  `trace.etl` holds the app's texts, including typed text, and an elevated recording also
+  names other programs that open a window meanwhile.
 - Use the UI automation skill to interact with the app and troubleshooting/debug
   output workflows for crashes; neither replaces performance evidence.
