@@ -84,13 +84,14 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
 
 ## Guardrails
 
-- Record elevated only for startup (`--profile-mode elevated`, `--launch`), own launch
+- Record elevated only for startup (`--profile-mode elevated`, `--launch`), GPU memory
+  (`--profile-mode elevated`, `--mode elevated`), own launch
   steps (`--profile-markers`, `--markers`), functions (`--profile-stacks all`,
   `--stacks all`), or waits (`--profile-waits`, `--waits`), and tell the user to expect a
   UAC prompt. If they decline it, do not retry; fall back to
   attach mode (the default, or `--mode attach` with `--launch`) and say that early startup
-  may be missing, or that no functions or waits were recorded. Otherwise never elevate,
-  change tracing ACLs, or modify app code to make capture work.
+  may be missing, or that no GPU memory, functions, or waits were recorded. Otherwise never
+  elevate, change tracing ACLs, or modify app code to make capture work.
 - Recording is local only. Do not combine `run --profile` with `--on sandbox`;
   see the guide for the supported launch and recording commands.
 - Readiness is not decoded coverage. Missing events are inconclusive.

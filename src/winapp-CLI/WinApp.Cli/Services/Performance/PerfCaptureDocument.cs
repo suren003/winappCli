@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using WinApp.Cli.Helpers;
@@ -37,6 +38,8 @@ internal sealed record PerfProvider(Guid Id, string Name, string Keywords, byte 
 {
     [JsonIgnore]
     public PerfProviderScope Scope { get; init; }
+    [JsonIgnore]
+    public ulong KeywordMask => ulong.Parse(Keywords, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 }
 internal sealed record PerfProviderState(Guid Id, string State, bool? EventIdFilterApplied, string? Error = null);
 internal sealed record PerfRuntime(string Path, string? FileVersion, string? ProductVersion, string? Architecture);
@@ -196,6 +199,8 @@ internal static partial class PerfProviders
         new(XamlProfiler, "Microsoft-Windows-XAML-Profiler", "ffffffffffffffff", 5, Optional: true),
         new(XamlProfilerEarlier, "Microsoft-Windows-XAML-Profiler", "ffffffffffffffff", 5, Optional: true),
         new(ControlsTelemetry, "Microsoft.UI.Xaml.Controls", "ffffffffffffffff", 5, Optional: true),
+        // Devices (0x2) and resources (0x4), such as textures.
+        new(Direct3D11, "Microsoft-Windows-Direct3D11", "6", 5, Optional: true),
     ];
 }
 

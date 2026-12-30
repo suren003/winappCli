@@ -19,16 +19,22 @@ internal enum PerfProviderScope
 internal static partial class PerfProviders
 {
     /// <summary>
-    /// The event sources of an elevated recording: those of every recording with all diagnostics events, window
-    /// focus, and the sources of the launch steps. With <paramref name="functions"/>, .NET also reports where its
-    /// functions are in memory, which names the C# functions of CPU samples. .NET leaves out the names below level 5.
+    /// The event sources of an elevated recording: those of every recording, some of them with more events, window
+    /// focus, GPU memory, and the sources of the launch steps. With <paramref name="functions"/>, .NET also reports
+    /// where its functions are in memory, which names the C# functions of CPU samples. .NET leaves out the names
+    /// below level 5.
     /// </summary>
     public static PerfProvider[] Elevated(IEnumerable<PerfProvider> launchSteps, bool functions = false)
     {
         List<PerfProvider> providers =
         [
-            .. All.Select(p => p.Id == Diagnostics ? p with { EventIds = null } : functions && p.Id == Clr ? WithFunctions(p) : p),
+            .. All.Select(WithMoreEvents),
             new(Win32k, "Microsoft-Windows-Win32k", "2000", 4, Optional: true) { Scope = PerfProviderScope.AllProcesses },
+            // Memory that a process gets and returns, and how much it uses and may use.
+            new(DxgKrnl, "Microsoft-Windows-DxgKrnl", "44", 5, [33, 34, 35, 36, 37, 38, 366, 367], Optional: true)
+            {
+                Scope = PerfProviderScope.AllProcesses,
+            },
         ];
         if (functions)
         {
@@ -47,17 +53,29 @@ internal static partial class PerfProviders
             var provider = providers[index];
             providers[index] = provider with
             {
-                Keywords = (Parse(provider.Keywords) | Parse(step.Keywords)).ToString("x", CultureInfo.InvariantCulture),
+                Keywords = (provider.KeywordMask | step.KeywordMask).ToString("x", CultureInfo.InvariantCulture),
                 Level = Math.Max(provider.Level, step.Level),
                 EventIds = null,
             };
         }
         return [.. providers];
 
-        // 143: compiled function, 152: loaded assembly, 159: function that was compiled when the app was built.
-        static PerfProvider WithFunctions(PerfProvider clr) =>
-            clr with { Keywords = "2000000019", Level = 5, EventIds = [.. clr.EventIds!, 143, 152, 159] };
-        static ulong Parse(string keywords) => ulong.Parse(keywords, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        PerfProvider WithMoreEvents(PerfProvider provider)
+        {
+            if (provider.Id == Diagnostics)
+            {
+                return provider with { EventIds = null };
+            }
+            if (provider.Id == DirectComposition)
+            {
+                // 1: created object, 30: released object.
+                return provider with { EventIds = [1, .. provider.EventIds!, 30] };
+            }
+            // 143: compiled function, 152: loaded assembly, 159: function that was compiled when the app was built.
+            return functions && provider.Id == Clr
+                ? provider with { Keywords = "2000000019", Level = 5, EventIds = [.. provider.EventIds!, 143, 152, 159] }
+                : provider;
+        }
     }
 
     /// <summary>

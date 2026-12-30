@@ -323,6 +323,8 @@ public sealed class PerfEtwTests
         public int AllowSamplingCalls { get; private set; }
         public NativeError RecordStacksResult { get; set; }
         public List<(Guid Source, byte Type)> StackEvents { get; } = [];
+        public NativeError RequestStateResult { get; set; }
+        public List<Guid> StateRequests { get; } = [];
 
         public NativeError Start(ulong* handle, char* name, Etw.EVENT_TRACE_PROPERTIES* properties)
         {
@@ -362,6 +364,12 @@ public sealed class PerfEtwTests
             return FailClr && *provider == PerfProviders.Clr || FailComposition && *provider == PerfProviders.DirectComposition ||
                 RefuseProvider?.Invoke(*provider) == true
                 ? NativeError.ERROR_ACCESS_DENIED : NativeError.ERROR_SUCCESS;
+        }
+
+        public NativeError RequestState(ulong handle, Guid* provider, byte level, ulong keywords)
+        {
+            StateRequests.Add(*provider);
+            return RequestStateResult;
         }
 
         public NativeError Stop(ulong handle, char* name, Etw.EVENT_TRACE_PROPERTIES* properties)

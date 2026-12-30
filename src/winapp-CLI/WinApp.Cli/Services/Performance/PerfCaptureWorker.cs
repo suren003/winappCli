@@ -3,7 +3,6 @@
 
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -244,6 +243,10 @@ internal sealed class PerfCaptureWorker : IDisposable
                     }
                     BeginRecording(new(ProcessId: target.Id), target);
                 }
+                if (request.Target.CreationUtc < capture.ReadyUtc)
+                {
+                    RecordExistingGraphics();
+                }
                 capture.ProcessResources = new();
                 ProbeResources(force: true);
                 capture.Save();
@@ -401,8 +404,7 @@ internal sealed class PerfCaptureWorker : IDisposable
     {
         try
         {
-            var filtered = session.Enable(provider.Id,
-                ulong.Parse(provider.Keywords, NumberStyles.HexNumber, CultureInfo.InvariantCulture),
+            var filtered = session.Enable(provider.Id, provider.KeywordMask,
                 provider.Level, provider.EventIds, provider.Scope switch
                 {
                     PerfProviderScope.Launcher => new(ProcessId: launcher!.Pid),
@@ -447,6 +449,29 @@ internal sealed class PerfCaptureWorker : IDisposable
         capture.ReadyUtc = DateTime.UtcNow;
         deadline = capture.ReadyQpc.Value + capture.DurationSec * Stopwatch.Frequency;
         capture.State = "recording";
+    }
+
+    /// <summary>
+    /// Records the Direct3D objects and the GPU memory that a running app has already. On their own, the event
+    /// sources report only what changes.
+    /// </summary>
+    private void RecordExistingGraphics()
+    {
+        foreach (var provider in capture.Providers.Where(p => p.Id == PerfProviders.Direct3D11 || p.Id == PerfProviders.DxgKrnl))
+        {
+            if (!capture.ProviderStates.Any(state => state.Id == provider.Id && state.State == "enabled"))
+            {
+                continue;
+            }
+            try
+            {
+                session!.RequestState(provider.Id, provider.KeywordMask, provider.Level);
+            }
+            catch (Win32Exception ex)
+            {
+                capture.Warnings.Add($"{provider.Name} didn't report what existed before the recording started: {ex.Message}");
+            }
+        }
     }
 
     /// <summary>

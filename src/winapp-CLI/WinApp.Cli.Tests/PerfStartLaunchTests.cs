@@ -98,6 +98,7 @@ public class PerfStartLaunchTests : BaseCommandTests
         Assert.AreEqual(app!.Id, capture.Target!.Pid);
         Assert.AreEqual(Environment.ProcessId, capture.Launcher!.Pid);
         Assert.AreEqual("App.exe", etw.EnabledScopeName);
+        Assert.IsEmpty(etw.StateRequests, "The recording has everything that the app creates.");
         Assert.AreEqual((Exe, "--json", _tempDirectory.FullName), launcher.LaunchExecutableCalls.Single());
         Assert.AreEqual(LaunchStdioMode.Suppress, launcher.LastLaunchStdioMode);
         Assert.StartsWith($"Started App.exe (PID {app.Id}).", TestAnsiConsole.Output);
@@ -134,6 +135,7 @@ public class PerfStartLaunchTests : BaseCommandTests
         Assert.AreEqual("attached-to-existing; startup not recorded", capture.StartupCoverage);
         Assert.AreEqual(app.Id, capture.Target!.Pid);
         Assert.IsNull(capture.Launcher);
+        Assert.Contains(PerfProviders.Direct3D11, etw.StateRequests);
         Assert.AreEqual(launcher.FakePackageFullName, etw.EnabledScopeName);
         Assert.AreEqual((AppId, "x"), launcher.LaunchCalls.Single());
         Assert.StartsWith($"{AppId} was already running (PID {app.Id})", TestAnsiConsole.Output);

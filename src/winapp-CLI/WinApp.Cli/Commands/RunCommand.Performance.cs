@@ -25,7 +25,7 @@ internal partial class RunCommand
     };
     public static Option<string> ProfileModeOption { get; } = new Option<string>("--profile-mode")
     {
-        Description = "With --profile: 'attach' (default) records after the app starts, without elevation. 'elevated' asks for administrator approval (UAC) for the recorder only, and starts recording before launch so startup is captured. It also records the names of other programs that open a window meanwhile.",
+        Description = "With --profile: 'attach' (default) records after the app starts, without elevation. 'elevated' asks for administrator approval (UAC) for the recorder only, and starts recording before launch so startup is captured. It also records GPU memory, and the names of other programs that open a window meanwhile.",
         DefaultValueFactory = _ => PerfProfileModes.Attach,
     }.AcceptOnlyFromAmong(PerfProfileModes.Attach, PerfProfileModes.Elevated);
     public static Option<string> ProfileStacksOption { get; } = new Option<string>("--profile-stacks")

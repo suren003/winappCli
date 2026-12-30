@@ -21,7 +21,7 @@ internal sealed partial class PerfCommand
         var output = new Option<string>("--output") { Description = "Empty capture directory to create.", Required = true };
         var mode = new Option<string>("--mode")
         {
-            Description = "'attach' (default with --app) records without elevation. With --launch, it can miss the first moments of the app. 'elevated' (default with --launch) asks for administrator approval (UAC) for the recorder only. It also records window focus changes, and the names of other programs that open a window meanwhile.",
+            Description = "'attach' (default with --app) records without elevation. With --launch, it can miss the first moments of the app. 'elevated' (default with --launch) asks for administrator approval (UAC) for the recorder only. It also records GPU memory, window focus changes, and the names of other programs that open a window meanwhile.",
         }.AcceptOnlyFromAmong(PerfProfileModes.Attach, PerfProfileModes.Elevated);
         var stacks = new Option<string>("--stacks")
         {

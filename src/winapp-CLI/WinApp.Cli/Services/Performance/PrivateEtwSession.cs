@@ -265,6 +265,13 @@ internal sealed unsafe class PrivateEtwSession : IDisposable
         return false;
     }
 
+    /// <summary>Lets an event source that is on report what exists already, such as the textures of a running app.</summary>
+    public void RequestState(Guid provider, ulong keywords, byte level)
+    {
+        ObjectDisposedException.ThrowIf(properties == null || !active, this);
+        Check(api.RequestState(handle, &provider, level, keywords), $"EnableTraceEx2({provider}, CAPTURE_STATE)");
+    }
+
     /// <summary>Writes the events recorded so far to the trace file.</summary>
     public void Flush()
     {
@@ -400,6 +407,7 @@ internal unsafe interface IPrivateEtwApi
 {
     WIN32_ERROR Start(ulong* handle, char* name, EVENT_TRACE_PROPERTIES* properties);
     WIN32_ERROR Enable(ulong handle, Guid* provider, byte level, ulong keywords, ENABLE_TRACE_PARAMETERS* parameters);
+    WIN32_ERROR RequestState(ulong handle, Guid* provider, byte level, ulong keywords);
     WIN32_ERROR Flush(ulong handle, char* name, EVENT_TRACE_PROPERTIES* properties);
     WIN32_ERROR Stop(ulong handle, char* name, EVENT_TRACE_PROPERTIES* properties);
     /// <summary>Turns on this process's right to record functions.</summary>
@@ -417,6 +425,10 @@ internal sealed unsafe class NativePrivateEtwApi : IPrivateEtwApi
 
     public WIN32_ERROR Enable(ulong handle, Guid* provider, byte level, ulong keywords, ENABLE_TRACE_PARAMETERS* parameters) =>
         PInvoke.EnableTraceEx2(handle, provider, 1, level, keywords, 0, 5000, parameters);
+
+    // Without a timeout, because a private session waits for all of it when the app hasn't loaded the event source.
+    public WIN32_ERROR RequestState(ulong handle, Guid* provider, byte level, ulong keywords) =>
+        PInvoke.EnableTraceEx2(handle, provider, 2, level, keywords, 0, 0, null);
 
     public WIN32_ERROR Flush(ulong handle, char* name, EVENT_TRACE_PROPERTIES* properties) =>
         PInvoke.ControlTrace(handle, name, properties, EVENT_TRACE_CONTROL.EVENT_TRACE_CONTROL_FLUSH);

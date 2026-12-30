@@ -214,6 +214,13 @@ internal sealed unsafe class LoggingEtwApi(string? path) : IPrivateEtwApi
         return result;
     }
 
+    public NativeError RequestState(ulong handle, Guid* provider, byte level, ulong keywords)
+    {
+        var result = NativePrivateEtwApi.Instance.RequestState(handle, provider, level, keywords);
+        Log($"RequestState: {(uint)result}");
+        return result;
+    }
+
     public NativeError Stop(ulong handle, char* name, Etw.EVENT_TRACE_PROPERTIES* properties)
     {
         var result = NativePrivateEtwApi.Instance.Stop(handle, name, properties);

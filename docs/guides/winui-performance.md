@@ -74,8 +74,8 @@ If a worker disappears, status reports failure rather than success. A later
 `stop` attempts cleanup only when the recorded process and ETW session identities
 still match. Unknown loss remains unknown after recovery.
 
-`perf start --app` records without administrator rights. Add `--mode elevated` to record
-window focus changes as well,
+`perf start --app` records without administrator rights. Add `--mode elevated` to also
+record [GPU memory](#separate-xaml-work-from-composition-submission) and window focus changes,
 [`--stacks all`](#record-functions-dll-loads-and-hard-page-faults) to record
 functions, or [`--waits`](#record-where-threads-wait) to also record waits. Windows then
 shows one administrator approval (UAC) prompt, and the
@@ -628,7 +628,7 @@ Use `--view call --id <call-id>` to inspect a timed operation and `--view events
 --event <event-id>` to inspect its referenced start/end evidence. Resource/device
 IDs are trace-local identifiers, not XAML elements or UI Automation selectors.
 
-Both attach and elevated captures request the same app-side composition evidence.
+Both attach and elevated captures request these events.
 The query's `directCompositionProvider` reports whether that optional provider
 was enabled, unavailable, unconfirmed, or not recorded; text summaries also show
 its status. If unavailable, inspect its error and retain the XAML results.
@@ -640,6 +640,11 @@ These timings include any waits inside the calls, not just CPU execution.
 Neither a returned commit call nor a confirmed batch establishes when pixels
 reached the display. This does not record DXGI presents, DWM's cross-process
 composition work, GPU execution, displayed FPS, or input-to-display latency.
+
+A recording also holds the Direct3D 11 devices, buffers, and textures that the app
+creates. An app that already runs reports the ones it has when the recording starts.
+How much GPU memory they use is only in a recording with `--profile-mode elevated`
+(`run`) or `--mode elevated` (`perf start`).
 
 ## Interpret the evidence
 
@@ -691,9 +696,9 @@ The views that use WinUI Profiler keep [their own folder](winui-profiler-views.m
 
 Recording uses the target PID and native XAML, XAML diagnostics, XAML operational,
 and Controls.Perf providers, plus optional XAML-Profiler, Microsoft.UI.Xaml.Controls,
-CLR GC, DirectComposition, and Reactor
+CLR GC, DirectComposition, Direct3D11 (devices, buffers, and textures only), and Reactor
 (`Microsoft-UI-Reactor-Perf`, render passes, component renders, and memo skips only) events.
-Elevated recordings add window focus changes and the sources listed in `markers.json`.
+Elevated recordings add GPU memory, window focus changes, and the sources listed in `markers.json`.
 With `--profile-stacks all` or `--stacks all`, Windows also records running functions, DLL
 loads, hard page faults, and starting and ending processes and threads, and .NET
 reports where its functions are in memory. With `--profile-waits` or `--waits`, Windows
@@ -710,9 +715,9 @@ evidence does not read window titles, UI text, or input values.
 
 A recording without administrator rights holds nothing about other programs. An
 elevated recording also has other running copies of your app, the names of programs
-that show their first window meanwhile, and the process and thread IDs of window
-focus changes. With functions or waits, it also has the names and command lines of all
-running programs.
+that show their first window meanwhile, the process and thread IDs of window focus
+changes, and the process IDs of programs with the GPU memory they use. With functions
+or waits, it also has the names and command lines of all running programs.
 
 Keep captures local and review them before sharing. A filtered query does not
 sanitize the raw files.

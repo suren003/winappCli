@@ -3,7 +3,9 @@
 
 extern alias winappcli;
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
@@ -13,6 +15,8 @@ using WinApp.Cli.Helpers;
 using WinApp.Cli.Services.Performance;
 using EventDataDescriptor = winappcli::Windows.Win32.System.Diagnostics.Etw.EVENT_DATA_DESCRIPTOR;
 using EventDescriptor = winappcli::Windows.Win32.System.Diagnostics.Etw.EVENT_DESCRIPTOR;
+using EventFilter = winappcli::Windows.Win32.System.Diagnostics.Etw.EVENT_FILTER_DESCRIPTOR;
+using EventSourceCommand = winappcli::Windows.Win32.System.Diagnostics.Etw.ENABLECALLBACK_ENABLED_STATE;
 using FakeEtwApi = WinApp.Cli.Tests.PerfEtwTests.FakeEtwApi;
 using Native = winappcli::Windows.Win32.PInvoke;
 using NativeError = winappcli::Windows.Win32.Foundation.WIN32_ERROR;
@@ -27,14 +31,16 @@ public sealed class PerfRecorderTests
 {
     private const uint ProcessFilter = 0x80000004;
     private const uint ExecutableFilter = 0x80000008;
+    private const uint EventIdFilter = 0x80000200;
     private const ushort AddedDiagnosticsEvent = 90;
+    private const ushort AddedCompositionEvent = 1;
     private const long MiB = 1024 * 1024;
     private static readonly Guid ShellExecute = new("382b5e24-181e-417f-a8d6-2155f749e724");
     private static readonly Guid WindowShown = new("487d6e37-1b9d-46d3-a8fd-54ce8bdf8a53");
     private static readonly Guid AppLifeCycle = new("ef00584a-2655-462c-bc24-e7de630e7fbf");
 
     [TestMethod]
-    public async Task ElevatedRecordingAddsFocusAndLaunchStepsEachFromTheRightProcess()
+    public async Task ElevatedRecordingAddsSourcesEachForTheRightProcess()
     {
         await using var recorder = new Recorder(PerfProfileModes.Elevated);
         var capture = await recorder.StartAsync();
@@ -49,6 +55,7 @@ public sealed class PerfRecorderTests
         Assert.AreSequenceEqual([ExecutableFilter], recorder.Filters(PerfProviders.XamlProfiler));
         Assert.IsEmpty(recorder.Filters(WindowShown));
         Assert.IsEmpty(recorder.Filters(PerfProviders.Win32k));
+        Assert.AreSequenceEqual([EventIdFilter], recorder.Filters(PerfProviders.DxgKrnl));
     }
 
     [TestMethod]
@@ -64,6 +71,30 @@ public sealed class PerfRecorderTests
         Assert.IsEmpty(recorder.Filters(WindowShown));
         Assert.IsNull(capture.Launcher);
         Assert.IsFalse(capture.Providers.Any(p => p.Id == ShellExecute), "The recording doesn't know who started the app.");
+    }
+
+    [TestMethod]
+    [DataRow(PerfProfileModes.Attach)]
+    [DataRow(PerfProfileModes.Elevated)]
+    public async Task RunningAppIsAskedForTheGraphicsObjectsItHas(string mode)
+    {
+        await using var recorder = new Recorder(mode);
+        await recorder.AttachAsync();
+
+        Guid[] asked = mode == PerfProfileModes.Attach ? [PerfProviders.Direct3D11] : [PerfProviders.Direct3D11, PerfProviders.DxgKrnl];
+        Assert.AreSequenceEqual(asked, recorder.Api.StateRequests);
+    }
+
+    [TestMethod]
+    public async Task RecordingGoesOnWithoutTheGraphicsObjectsThatTheAppDoesNotReport()
+    {
+        await using var recorder = new Recorder(PerfProfileModes.Attach);
+        recorder.Api.RequestStateResult = NativeError.ERROR_ACCESS_DENIED;
+        var capture = await recorder.AttachAsync();
+
+        Assert.AreEqual("recording", capture.State);
+        Assert.IsTrue(capture.ProviderStates.All(state => state.State == "enabled"));
+        Assert.StartsWith("Microsoft-Windows-Direct3D11 didn't report what existed", capture.Warnings[^1]);
     }
 
     [TestMethod]
@@ -192,7 +223,7 @@ public sealed class PerfRecorderTests
         Assert.AreSequenceEqual(PerfProviders.All.Select(p => p.Id), capture.Providers.Select(p => p.Id));
         Assert.IsNotNull(capture.Providers.Single(p => p.Id == PerfProviders.Diagnostics).EventIds);
         // More launch-step sources than this have kept Windows from ending the session.
-        Assert.HasCount(10, capture.Providers);
+        Assert.HasCount(11, capture.Providers);
     }
 
     [TestMethod]
@@ -207,6 +238,7 @@ public sealed class PerfRecorderTests
         Assert.AreEqual(capture.Providers.Length, capture.ProviderStates.Count);
         Assert.IsTrue(capture.ProviderStates.All(state => analyzed.Contains(state.Id)
             ? state.State == "enabled" : state is { State: "unavailable", Error: not null }));
+        Assert.IsEmpty(recorder.Api.StateRequests);
     }
 
     [TestMethod]
@@ -428,29 +460,53 @@ public sealed class PerfRecorderTests
             var capture = RecordTestEvents(root, addedIds: true);
             capture.Providers = PerfProviders.Elevated([], functions: true);
             capture.Save();
-            var garbageCollections = PerfProviders.Analyzed.Single(p => p.Id == PerfProviders.Clr).EventIds!;
+            var analyzed = PerfProviders.Analyzed.ToDictionary(p => p.Id, p => p.EventIds);
             var all = 0;
-            var addedElements = 0;
-            var addedClr = 0;
+            var added = new Dictionary<Guid, int>();
             foreach (var file in capture.TraceFiles)
             {
-                PerfEtwReader.Read(Path.Join(root.FullName, file), Environment.ProcessId,
-                    PerfProviders.Analyzed.Select(p => p.Id), raw =>
+                PerfEtwReader.Read(Path.Join(root.FullName, file), Environment.ProcessId, analyzed.Keys, raw =>
+                {
+                    all++;
+                    if (analyzed[raw.Provider] is { } ids && !ids.Contains(raw.EventId))
                     {
-                        all++;
-                        addedElements += raw.Provider == PerfProviders.Diagnostics && raw.EventId == AddedDiagnosticsEvent ? 1 : 0;
-                        addedClr += raw.Provider == PerfProviders.Clr && !garbageCollections.Contains(raw.EventId) ? 1 : 0;
-                    });
+                        added[raw.Provider] = added.GetValueOrDefault(raw.Provider) + 1;
+                    }
+                });
             }
 
             var manifest = Analyze(root.FullName).Manifest;
 
-            Assert.AreEqual(3, addedElements);
-            Assert.IsGreaterThan(0, addedClr);
-            Assert.AreEqual(all - addedElements - addedClr, manifest.TargetRecords);
+            Assert.AreEqual(3, added[PerfProviders.Diagnostics]);
+            Assert.AreEqual(3, added[PerfProviders.DirectComposition]);
+            Assert.IsGreaterThan(0, added[PerfProviders.Clr]);
+            Assert.AreEqual(all - added.Values.Sum(), manifest.TargetRecords);
         }
         finally
         {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public unsafe void WindowsPassesTheRequestForExistingObjectsToTheApp()
+    {
+        var root = Directory.CreateTempSubdirectory("WinApp-Perf-State-");
+        var provider = Guid.NewGuid();
+        Assert.AreEqual(0u, Native.EventRegister(in provider, &OnCommand, null, out var registration));
+        try
+        {
+            using var session = new PrivateEtwSession("WinApp-Perf-" + Guid.NewGuid().ToString("N"), Guid.NewGuid(),
+                Environment.ProcessId, Path.Join(root.FullName, "trace.etl"), 16);
+            session.Enable(provider, ulong.MaxValue);
+            session.RequestState(provider, ulong.MaxValue, level: 5);
+            Assert.IsTrue(SpinWait.SpinUntil(
+                () => Commands.Contains(EventSourceCommand.EVENT_CONTROL_CODE_CAPTURE_STATE), TimeSpan.FromSeconds(10)));
+            session.Stop();
+        }
+        finally
+        {
+            _ = Native.EventUnregister(registration);
             root.Delete(recursive: true);
         }
     }
@@ -560,6 +616,7 @@ public sealed class PerfRecorderTests
                 if (addedIds)
                 {
                     diagnostics.Write(AddedDiagnosticsEvent, 0, Button);
+                    composition.Write(AddedCompositionEvent, 0, 4UL);
                 }
                 xaml.Write(63, 1);
                 xaml.Write(41, 1);
@@ -656,6 +713,13 @@ public sealed class PerfRecorderTests
 
         public void Dispose() => _ = Native.EventUnregister(registration);
     }
+
+    /// <summary>What Windows told the event source of <see cref="OnCommand"/>.</summary>
+    private static readonly ConcurrentQueue<EventSourceCommand> Commands = [];
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static unsafe void OnCommand(Guid* source, EventSourceCommand command, byte level, ulong anyKeywords,
+        ulong allKeywords, EventFilter* filter, void* context) => Commands.Enqueue(command);
 
     /// <summary>Runs the recorder that <paramref name="arguments"/> describe in this process, with a fake ETW.</summary>
     internal static Task<int> RunWorker(string arguments, FakeEtwApi api) => PerfCaptureWorker.RunAsync(
