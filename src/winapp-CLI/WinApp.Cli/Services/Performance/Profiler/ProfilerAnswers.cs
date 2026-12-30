@@ -48,10 +48,17 @@ internal sealed record AttributionAnswer(string Scope, long Id, int ThreadId, st
     double RuntimeWaitMilliseconds, AttributedScheduling? Scheduling, List<string>? CaptureWarnings);
 
 /// <param name="Availability"><c>Available</c>, <c>Partial</c> or <c>Unavailable</c>.</param>
-internal sealed record AttributedCpu(string Availability, string? Note, long? Samples, double? OnCpuMilliseconds,
-    double? NotObservedRunningMilliseconds, List<SampledFunction> Exclusive, List<SampledFunction> Inclusive);
+/// <param name="SampleIntervalMilliseconds">The time one sample stands for.</param>
+internal sealed record AttributedCpu(string Availability, string? Note, double? SampleIntervalMilliseconds, long? Samples,
+    double? OnCpuMilliseconds, double? NotObservedRunningMilliseconds, List<SampledFunction> Exclusive, List<SampledFunction> Inclusive);
 
-internal sealed record SampledFunction(string? Module, string Frame, long Samples, double? Ms);
+/// <param name="Frame"><c>Module!Function</c>; null for all functions of the module without a name together.</param>
+/// <param name="Enclosing">Whether it ran around the whole interval, as <c>Main</c> and the message loop do.</param>
+internal sealed record SampledFunction(string Module, string? Frame, long Samples, double? Ms, bool? Enclosing)
+{
+    /// <summary>The function without its module.</summary>
+    public string? Function => Frame?.StartsWith(Module + "!", StringComparison.Ordinal) == true ? Frame[(Module.Length + 1)..] : Frame;
+}
 
 /// <summary>A WinUI step between a start and a stop event, or, without a name, the time outside every step.</summary>
 /// <param name="ExclusiveMilliseconds">The time no nested step ran.</param>
@@ -89,7 +96,44 @@ internal sealed record SummaryAnswer(long Events, long LauncherEvents, List<Even
 
 internal sealed record EventCount(string Provider, string Name, string? Fields, bool Launcher, long Count);
 
-[JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true,
+/// <param name="Note">Why DLLs are missing, when the recording doesn't have all.</param>
+internal sealed record DllsAnswer(bool Recorded, bool HardFaultsRecorded, string? Note, long Total, List<LoadedDll> Dlls);
+
+/// <param name="HardFaults">How often Windows read a part of the DLL from the disk; null when the recording doesn't tell.</param>
+internal sealed record LoadedDll(string Path, double? LoadMilliseconds, long? HardFaults);
+
+/// <param name="Samples">The samples of the selected thread and time.</param>
+/// <param name="Threads">All threads with samples in the selected time, busiest first.</param>
+/// <param name="Modules">The files the sampled code came from.</param>
+internal sealed record CpuAnswer(CpuSampling Sampling, long Samples, List<CpuThread> Threads, List<CpuModule> Modules,
+    CpuFunctionPage? Functions, List<CpuCall>? Tree, CpuFunctionCalls? Function);
+
+/// <param name="IntervalMs">The time one sample stands for.</param>
+/// <param name="Samples">All samples of the recording.</param>
+internal sealed record CpuSampling(double? IntervalMs, long Samples, string? Note);
+
+internal sealed record CpuThread(int ThreadId, long Samples, double? Ms, bool UiThread);
+
+internal sealed record CpuModule(string Name, string? FilePath);
+
+internal sealed record CpuFunctionPage(long Total, List<CpuFunction> Rows);
+
+/// <param name="Frame">The function, without its module; null for all functions of the module without a name together.</param>
+internal sealed record CpuFunction(string Module, string? Frame, long SelfSamples, double? SelfMs, long InclusiveSamples,
+    double? InclusiveMs);
+
+/// <param name="Truncated">Whether the profiler left out functions below this one.</param>
+internal sealed record CpuCall(string Module, string? Frame, long Samples, double? Ms, double? SelfMs, bool Truncated,
+    List<CpuCall> Children);
+
+/// <param name="Matches">The functions the text matches. The callers and callees are known only when it is one.</param>
+internal sealed record CpuFunctionCalls(List<CpuFunction> Matches, CpuFunction? Selected, List<CpuCall> Callers, List<CpuCall> Callees);
+
+/// <param name="Failed">Files whose symbol file was found but couldn't be read.</param>
+internal sealed record SymbolizeAnswer(int Modules, int Resolved, int NotFound, int Failed);
+
+// A call tree nests two JSON levels for each call.
+[JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true, MaxDepth = 1024,
     NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals)]
 [JsonSerializable(typeof(RecordAnswer))]
 [JsonSerializable(typeof(LaunchAnswer))]
@@ -100,4 +144,8 @@ internal sealed record EventCount(string Provider, string Name, string? Fields, 
 [JsonSerializable(typeof(List<TimelineAnswer>))]
 [JsonSerializable(typeof(EventsAnswer))]
 [JsonSerializable(typeof(SummaryAnswer))]
+[JsonSerializable(typeof(DllsAnswer))]
+[JsonSerializable(typeof(CpuAnswer))]
+[JsonSerializable(typeof(SymbolizeAnswer))]
+[JsonSerializable(typeof(SymbolSearch))]
 internal sealed partial class ProfilerAnswersContext : JsonSerializerContext;

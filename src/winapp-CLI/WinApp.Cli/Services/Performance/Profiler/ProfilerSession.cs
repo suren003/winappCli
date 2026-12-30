@@ -297,6 +297,7 @@ internal sealed class ProfilerSession : IAsyncDisposable
     private readonly bool _json;
     private readonly double _offsetMs;
     private readonly Task<PerfAnalysis>? _analysis;
+    private AppCode? _appCode;
 
     internal ProfilerSession(ProfilerTool tool, ProfilerInstallation profiler, PerfCaptureDocument capture, string folder,
         ProfilerSessionInfo info, Task<PerfAnalysis>? analysis, bool json)
@@ -344,18 +345,27 @@ internal sealed class ProfilerSession : IAsyncDisposable
             ? await Task.Run(() => PerfAnalysisStore.Open(Capture.Directory, token, ProfilerSessions.LockTimeout), token)
             : null;
 
+    /// <summary>What tells the app's own functions from others. Only recordings with CPU samples or DLL loads have it.</summary>
+    public async Task<AppCode> AppCodeAsync(CancellationToken token) => _appCode ??= await AppCode.ReadAsync(this, token);
+
     /// <summary>Runs a profiler command on the session.</summary>
     /// <param name="keepAs">The file name, without extension, under which the capture keeps the answer; null to ask every time.</param>
+    /// <param name="progress">Gets each line the profiler writes to standard error while it runs.</param>
     public async Task<T> AskAsync<T>(string command, IEnumerable<string> options, JsonTypeInfo<T> type, string? keepAs,
-        CancellationToken token)
+        CancellationToken token, Action<string>? progress = null) =>
+        await AskOptionalAsync(command, options, type, keepAs, token, progress) ?? throw Unreadable("The answer is empty.");
+
+    /// <summary>Like <see cref="AskAsync"/>, for a command that answers <c>null</c> when the session has no such data.</summary>
+    public async Task<T?> AskOptionalAsync<T>(string command, IEnumerable<string> options, JsonTypeInfo<T> type, string? keepAs,
+        CancellationToken token, Action<string>? progress = null)
     {
         if (keepAs is not null && ReadKept(keepAs + ".json", type) is { } kept)
         {
             return kept;
         }
         var text = await _tool.RunAsync(_profiler, [command, Path.Join(_folder, ProfilerSessions.SessionFileName), .. options, "--json"],
-            _json, token);
-        var answer = Parse(text, type);
+            _json, token, progress);
+        var answer = ParseOptional(text, type);
         if (keepAs is not null)
         {
             Keep(keepAs + ".json", text);
@@ -398,17 +408,23 @@ internal sealed class ProfilerSession : IAsyncDisposable
         }
     }
 
-    internal static T Parse<T>(string text, JsonTypeInfo<T> type)
+    internal static T Parse<T>(string text, JsonTypeInfo<T> type) => ParseOptional(text, type) ?? throw Unreadable("The answer is empty.");
+
+    private static T? ParseOptional<T>(string text, JsonTypeInfo<T> type)
     {
         try
         {
-            return JsonSerializer.Deserialize(text, type) ?? throw new JsonException("The answer is empty.");
+            return JsonSerializer.Deserialize(text, type);
         }
         catch (JsonException ex)
         {
-            throw new ProfilerException(ProfilerException.Failed, "WinUI Profiler gave an answer this winapp version can't read. " + ex.Message, ex);
+            throw Unreadable(ex.Message, ex);
         }
     }
+
+    private static ProfilerException Unreadable(string reason, Exception? inner = null) =>
+        new(ProfilerException.Failed, "WinUI Profiler gave an answer this winapp version can't read. " +
+            (reason.Length > 300 ? reason[..300] + "..." : reason), inner);
 
     public async ValueTask DisposeAsync()
     {

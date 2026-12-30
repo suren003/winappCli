@@ -209,9 +209,10 @@ Replace element and event IDs with IDs from your results.
 | `resources` | Process CPU counters, private bytes, working set, thread count, and handle count, in time order |
 | `components` | Microsoft.UI.Reactor components ranked by exclusive time, with render counts and reasons; see [Find expensive Reactor components](#find-expensive-reactor-components) |
 
-To see the steps of a launch, or where the time of one frame went, use the views `launch`,
-`explain`, `regions`, `objects`, and `raw-events`. They need WinUI Profiler, which winapp offers
-to set up; see [Explain a slow WinUI launch or frame](winui-profiler-views.md).
+To see the steps of a launch, where the time of one frame went, or which functions used the CPU,
+use the views `launch`, `explain`, `cpu`, `dlls`, `regions`, `objects`, and `raw-events`. They
+need WinUI Profiler, which winapp offers to set up; see
+[Explain a slow WinUI launch or frame](winui-profiler-views.md).
 
 All views in the table accept `--from-ms` and `--to-ms`. `--thread` selects the UI thread for
 `summary` and `parsing`, and restricts UI operations or raw events in other
@@ -414,7 +415,7 @@ data; inspect `providerStates` and its error. A GC query with no recorded CLR ev
 fails explicitly instead of reporting zero pauses. Native apps may emit no CLR
 events, and older captures cannot gain GC events that were never recorded.
 
-Disk/file I/O, managed lock contention, JIT/loading, CPU scheduling and GPU activity
+Disk/file I/O, managed lock contention, JIT compilation, CPU scheduling and GPU activity
 are not included. Physical disk/file tracing requires a separate system-tracing
 workflow and its permissions; it is not another event source this private logger
 can enable. Logical network or file-request duration, where separately recorded,
@@ -516,7 +517,8 @@ composition work, GPU execution, displayed FPS, or input-to-display latency.
   Temporal proximity alone does not prove causation.
 - Independent compositor scrolling may produce little layout activity. Missing
   layout or realization events do not prove smooth scrolling or broken
-  virtualization. CPU sampling, kernel waits and GPU attribution are not captured.
+  virtualization. The views on this page don't use CPU samples, kernel waits or GPU data;
+  for functions, see [Find the functions that use the CPU](winui-profiler-views.md#find-the-functions-that-use-the-cpu).
 - Element IDs and pointers are valid only within this capture. Source, names and
   parent relationships exist only where emitted; they are not a complete visual
   tree or a mapping to UI Automation IDs. Attaching after creation often leaves

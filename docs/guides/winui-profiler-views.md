@@ -39,7 +39,7 @@ Where the time went                                   ms          times
 
 Three quarters of the frame went into measuring 314 elements. A step's time leaves out the
 steps inside it, so the rows add up to the whole frame. They are elapsed time on the UI
-thread, not CPU time.
+thread, not CPU time. To see which functions ran, [record them too](#find-the-functions-that-use-the-cpu).
 
 The recorder, its limits, markers, and time ranges are described in
 [Find expensive WinUI parsing, layout, rendering, and GC context](winui-performance.md).
@@ -66,18 +66,98 @@ Longest frames and regions                        ms     from ms  thread  frame
   c1754  Frame 5                               272.1     2,537.8   36668
 ```
 
+## Find the functions that use the CPU
+
+```powershell
+winapp run . --profile .\traces\startup --profile-mode elevated --profile-stacks all --detach
+winapp perf stop CAPTURE_ID
+winapp perf analyze .\traces\startup --view explain --id c11 --symbols
+```
+
+With `--profile-stacks all`, the recording also notes once per millisecond which function each
+thread of your app is running. `explain` then shows how long the UI thread ran during the frame,
+and in which functions:
+
+```text
+Frame c11, the first frame: 591.7 ms on UI thread 36668
+  Running on the CPU                               570.0    96%
+  Not running                                       21.7     4%
+
+Your app's functions, including what they call                    ms
+  ScrollLab.PriceHistoryChart.MeasureOverride                  424.0    72%
+  ScrollLab.PriceHistoryChart..ctor                             26.0     4%
+
+Hottest functions                                                 ms
+  ucrtbase.dll!sin                                             212.0    36%
+  ucrtbase.dll!__remainder_piby2_fma3_bdl                       83.0    14%
+  ScrollLab.PriceHistoryChart.MeasureOverride                   59.0    10%
+```
+
+One function of the app takes almost three quarters of this frame, and most of that is
+calculating sines. The `cpu` view goes on from there:
+
+```powershell
+winapp perf analyze .\traces\startup --view cpu --id c11 --filter PriceHistoryChart.MeasureOverride
+winapp perf analyze .\traces\startup --view cpu --id c11 --sort inclusive
+winapp perf analyze .\traces\startup --view cpu --id c11 --depth 10
+```
+
+- `--filter` shows who calls a function and what it calls.
+- `--sort inclusive` lists the functions first that took longest together with everything they
+  call. By default, the order is the time in the function itself.
+- `--depth` shows the calls as a tree. It leaves out calls that only lead to one other call, but
+  not those of your app.
+
+Without `--id`, `cpu` covers all threads and the whole recording. `--thread` or a time range
+narrows it. A thread that waits doesn't run, so waiting doesn't appear here. A call shorter than
+a millisecond can be missing.
+
+### Get function names
+
+C# functions have their names in the recording. Other code needs symbol files:
+
+| Code | What to do |
+|---|---|
+| Windows, WinUI, and the .NET runtime | Add `--symbols`. winapp downloads the files from Microsoft's symbol server and keeps them in `%TEMP%\symbols`. The first time can take several minutes |
+| Your C++ code | Nothing, as long as the `.pdb` files are still in the folder the app was built to |
+| Other C++ code | Add `--symbol-path` with the folder or symbol server that has the files. Separate several with `;` |
+
+The names stay with the recording, so the next question doesn't need the option again. Functions
+without a name are counted together and shown as their DLL, such as `DWrite.dll (no symbols)`.
+
+## See which DLLs were loaded
+
+```powershell
+winapp perf analyze .\traces\startup --view dlls --from-ms 1100 --to-ms 1300
+```
+
+```text
+DLL                                                   loaded at ms  disk reads
+  Microsoft.UI.Xaml.Controls.dll                           1,145.6           0
+  System.Linq.Expressions.dll                              1,154.9           0
+  System.Linq.dll                                          1,181.1           0
+```
+
+A recording made with `--profile-stacks all` also has every DLL your app loaded, and when.
+**Disk reads** count how often Windows had to read a part of the DLL from the disk while the app
+used it. They make the first start after a restart of the computer slower than the next ones.
+`--sort disk-reads` lists the DLLs with the most of them first. `--filter` finds DLLs by a part of
+their path.
+
 ## Choose a view
 
 | View | Question it answers | Options |
 |---|---|---|
 | `launch` | Which step of the launch took longest? Needs `--profile-mode elevated`, which records from the start | |
-| `explain` | Which frames and regions took longest, and where did the time of one go? | `--id`, `--min-frame-ms` |
+| `explain` | Which frames and regions took longest, and where did the time of one go? | `--id`, `--min-frame-ms`, `--symbols`, `--symbol-path` |
+| `cpu` | Which functions used the CPU, who called them, and what did they call? Needs `--profile-stacks all` | `--id`, `--thread`, `--sort`, `--filter`, `--depth`, `--symbols`, `--symbol-path` |
+| `dlls` | Which DLLs were loaded, and when? Needs `--profile-stacks all` | `--filter`, `--sort disk-reads` |
 | `regions` | Which operations ran in each region? | `--id` |
 | `objects` | Which elements and visuals does the recording mention, and what happened to one? | `--type`, `--filter`, `--family element` or `visual`, `--id`, `--element` |
 | `raw-events` | Which events were recorded, with all their fields? | `--id`, `--thread`, `--filter`, `--family xaml`, `composition`, or `other` |
 
 All of them accept `--limit`, `--offset`, `--max-bytes`, and `--json` like the
-[other views](winui-performance.md#analyze-the-recording). `explain`, `regions`, and `raw-events`
+[other views](winui-performance.md#analyze-the-recording). All except `launch` and `objects`
 also accept a time range.
 
 - A frame has the same ID here and in the other views, such as `c11`. A frame that only this
@@ -120,7 +200,7 @@ you delete it.
 To let someone else look at a recording, send `capture.json` and the `profiler` folder without
 `trace.etl`. All views on this page work on the copy. Look through it first: like `trace.etl`,
 the folder contains texts from your app, such as labels, item names, and text typed into
-text boxes.
+text boxes, and the names of the folders your app and its DLLs were in.
 
 ## Troubleshooting
 
@@ -129,5 +209,7 @@ text boxes.
 | `launch` says the recording doesn't have the launch | Record with `winapp run --profile <folder> --profile-mode elevated`. Attaching to a running app can't show how it started |
 | A launch step is listed under "Not in this recording" | The app didn't reach it before the recording ended, or its WinUI version doesn't report it |
 | `explain --id` says that a frame was already running | The recording began in the middle of that frame. Choose another one |
+| `cpu` or `dlls` says that nothing was recorded | Record again with `--profile-stacks all` |
+| Functions are listed as "(no symbols)" or "unknown code" | See [Get function names](#get-function-names). C# code is "unknown" when the recording lost the names, or when another tool made the recording without them |
 | The answer says that events are missing | The recording lost events or has more than WinUI Profiler keeps. Record a shorter scenario |
 | "WinUI Profiler could not be built" | The message names what is missing. Install it and run the command again |

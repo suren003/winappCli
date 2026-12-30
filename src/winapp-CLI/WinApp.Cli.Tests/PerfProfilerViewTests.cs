@@ -13,38 +13,8 @@ namespace WinApp.Cli.Tests;
 /// <summary>The views of <c>winapp perf analyze</c> that WinUI Profiler answers, with a profiler that gives prepared answers.</summary>
 [TestClass]
 [DoNotParallelize]
-public class PerfProfilerViewTests : BaseCommandTests
+public class PerfProfilerViewTests : PerfProfilerTestBase
 {
-    private readonly FakeProfiler _profiler = new();
-    private DirectoryInfo _capture = null!;
-
-    protected override IServiceCollection ConfigureServices(IServiceCollection services) =>
-        services.AddSingleton<IProcessRunner>(_profiler);
-
-    [TestInitialize]
-    public void UsePreparedProfiler()
-    {
-        _capture = FakeProfiler.CreateCapture();
-        Environment.SetEnvironmentVariable(ProfilerTool.DirectoryVariable, FakeProfiler.Install(_testCacheDirectory));
-        GetRequiredService<UserSettings>().StateDirectory = _tempDirectory.CreateSubdirectory("state").FullName;
-    }
-
-    [TestCleanup]
-    public void RemoveCapture()
-    {
-        Environment.SetEnvironmentVariable(ProfilerTool.DirectoryVariable, null);
-        _capture.Delete(recursive: true);
-    }
-
-    private Task<ProfilerResult> QueryAsync(PerfQueryOptions options) =>
-        GetRequiredService<ProfilerQuery>().ExecuteAsync(_capture.FullName, options, json: true, TestContext.CancellationToken);
-
-    private async Task<(int Code, string Output)> AnalyzeAsync(params string[] options)
-    {
-        var code = await ParseAndInvokeWithCaptureAsync(GetRequiredService<PerfCommand>(), ["analyze", _capture.FullName, .. options]);
-        return (code, TestAnsiConsole.Output.Replace("\r\n", "\n"));
-    }
-
     [TestMethod]
     public async Task LaunchListsStepsFromTheProcessStartAndNamesTheFirstFrameLikeOtherViews()
     {
@@ -87,8 +57,7 @@ public class PerfProfilerViewTests : BaseCommandTests
     {
         var result = await QueryAsync(new("explain", Id: id));
 
-        Assert.AreEqual(number, FakeProfiler.Option(_profiler.Runs[^1], option));
-        Assert.AreEqual("attribution", _profiler.Runs[^1][0]);
+        Assert.AreEqual(number, FakeProfiler.Option(_profiler.Runs.Single(run => run[0] == "attribution"), option));
         Assert.AreEqual(id == "f1" ? "c1" : id, result.Explain!.Id);
     }
 
@@ -266,6 +235,16 @@ public class PerfProfilerViewTests : BaseCommandTests
     [DataRow("explain", "--id", "l2")]
     [DataRow("explain", "--id", "c1", "--thread", "7")]
     [DataRow("explain", "--sort", "self")]
+    [DataRow("explain", "--symbols")]
+    [DataRow("explain", "--id", "c1", "--symbol-path", " ")]
+    [DataRow("cpu", "--id", "o17")]
+    [DataRow("cpu", "--id", "c1", "--thread", "7")]
+    [DataRow("cpu", "--depth", "65")]
+    [DataRow("cpu", "--depth", "3", "--sort", "inclusive")]
+    [DataRow("cpu", "--sort", "count")]
+    [DataRow("cpu", "--filter", " ")]
+    [DataRow("dlls", "--id", "c1")]
+    [DataRow("dlls", "--sort", "self")]
     [DataRow("explain", "--from-marker", "nowhere")]
     [DataRow("regions", "--id", "c1")]
     [DataRow("objects", "--family", "button")]
@@ -275,6 +254,7 @@ public class PerfProfilerViewTests : BaseCommandTests
     [DataRow("raw-events", "--id", "c1", "--from-ms", "1")]
     [DataRow("explain", "--limit", "101")]
     [DataRow("summary", "--filter", "x")]
+    [DataRow("frames", "--symbols")]
     public async Task OptionsThatDoNotFitAreRefusedBeforeAnythingRuns(string view, params string[] options)
     {
         var (stdout, stderr, code) = await RunJsonAsync(["--view", view, .. options]);
@@ -336,24 +316,5 @@ public class PerfProfilerViewTests : BaseCommandTests
         // Frame 2 is on another thread, 3 has two candidates, and 4 and 5 claim the same call.
         // The recording has only the end of frame 6.
         Assert.AreSequenceEqual([new KeyValuePair<long, string>(1, "c1"), new(6, "c0")], ids.OrderBy(pair => pair.Key).ToArray());
-    }
-
-    private async Task<(string Stdout, string Stderr, int Code)> RunJsonAsync(params string[] options)
-    {
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        var (originalOut, originalError) = (Console.Out, Console.Error);
-        try
-        {
-            Console.SetOut(stdout);
-            Console.SetError(stderr);
-            var code = await ParseAndInvokeWithCaptureAsync(GetRequiredService<PerfCommand>(), ["analyze", _capture.FullName, .. options, "--json"]);
-            return (stdout.ToString(), stderr.ToString(), code);
-        }
-        finally
-        {
-            Console.SetOut(originalOut);
-            Console.SetError(originalError);
-        }
     }
 }

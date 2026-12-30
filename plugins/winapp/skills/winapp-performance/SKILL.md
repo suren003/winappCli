@@ -61,9 +61,9 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
    re-render; suggest combining them only when the passes that follow show
    several requests. See
    [Reactor components](https://github.com/microsoft/WinAppCli/blob/main/docs/guides/winui-performance.md#find-expensive-reactor-components).
-7. For a slow launch, or to see where the whole time of one frame went, follow
-   [explain a slow launch or frame](references/profiler-views.md). Those views need the
-   user's permission once.
+7. For a slow launch, or to see where the whole time of one frame went and in which
+   functions, follow [explain a slow launch or frame](references/profiler-views.md). Those
+   views need the user's permission once.
 8. Report the affected operation, observed response interval or elapsed-work candidate, supporting event IDs, coverage gaps, and one concrete next experiment. A proven cause or working fix is not required to report a supported performance concern. Preserve stdout when partial results accompany a nonzero exit code.
 
 ## Guardrails
@@ -75,8 +75,9 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
 - Recording is local only. Do not combine `run --profile` with `--on sandbox`;
   see the guide for the supported launch and recording commands.
 - Readiness is not decoded coverage. Missing events are inconclusive.
-- For WinUI operations, use elapsed-time terminology; do not claim CPU/GPU attribution, displayed FPS,
-  proven input-to-display latency, or complete startup/visual-tree coverage.
+- For WinUI operations, use elapsed-time terminology; do not claim GPU attribution, displayed FPS,
+  proven input-to-display latency, or complete startup/visual-tree coverage. Name functions as CPU
+  users only from a recording made with `--profile-stacks all`.
 - `Unclassified` includes idle, waits, and uninstrumented work. Do not describe it
   as app code or CPU use. Off-thread image decode is not UI-thread occupancy.
 - A Reactor app with no `Reactor` category is using a Reactor version without

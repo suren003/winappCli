@@ -46,6 +46,20 @@ internal static class ProfilerIntervals
         return new(Row(session, region, frames), false, region.RegionId!.Value);
     }
 
+    /// <summary>Finds a frame or region, and refuses a frame that the recording has only partly.</summary>
+    public static async Task<ProfilerInterval> FindWholeAsync(ProfilerSession session, string id, CancellationToken token)
+    {
+        var interval = await FindAsync(session, id, token);
+        return interval.Row switch
+        {
+            { DurationMs: not null } => interval,
+            { FromMs: null } => throw new InvalidDataException(
+                $"Frame {id} was already running when the recording began, so the recording doesn't have all of it."),
+            _ => throw new InvalidDataException(
+                $"Frame {id} was still running when the recording ended, so the recording doesn't have all of it."),
+        };
+    }
+
     public static IntervalRow Row(ProfilerSession session, ProfilerFrame frame) => new(frame.Id, "frame", "Frame", frame.Answer.ThreadId,
         ToCapture(session, frame.Answer.StartMilliseconds), ToCapture(session, frame.Answer.EndMilliseconds),
         frame.Answer.EndMilliseconds - frame.Answer.StartMilliseconds, frame.Answer.FrameNumber, frame.Answer.Drawn,

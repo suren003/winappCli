@@ -10,7 +10,7 @@ internal sealed record PerfQueryOptions(string View = "summary", int Limit = 10,
     double? FromMs = null, double? ToMs = null, string? FromMarker = null, string? ToMarker = null,
     string? Id = null, string? Type = null, string? Element = null, uint? Thread = null,
     string? Provider = null, string? Event = null, string Sort = "self", int? Depth = null, string? Family = null,
-    double? MinFrameMs = null, string? Filter = null);
+    double? MinFrameMs = null, string? Filter = null, bool Symbols = false, string? SymbolPath = null);
 internal sealed record PerfRange(double FromMs, double ToMs);
 internal sealed record PerfCoverage(bool Complete, string Startup, int DecodeErrors,
     uint? EventsLost, uint? BuffersLost, Dictionary<string, int> Families, string[] Reasons,
@@ -144,7 +144,7 @@ internal sealed class PerfQueryResult
     [
         "Durations and self time are elapsed time, not CPU time. Inclusive totals overlap.",
         "Frames are UI-side phases, not presented frames or FPS. Composition scopes measure app-side API elapsed time; device commits are notifications, not display completion. Temporal proximity is not causation.",
-        "Missing layout during compositor scrolling is inconclusive. CPU stacks, kernel waits and GPU are not recorded.",
+        "Missing layout during compositor scrolling is inconclusive. This view doesn't use CPU samples, kernel waits or GPU data.",
         "Process counters cover the bound process, not children; CPU deltas span observed samples only. One-second sampling can miss spikes and final counters after exit. Memory is not allocation attribution.",
         "Element IDs and addresses are trace-local; parents/source are observed metadata, not a complete visual tree or UIA mapping.",
         "Mean/max/p95 use complete calls wholly inside the range; boundary overlaps are reported separately.",
@@ -1431,6 +1431,7 @@ internal static class PerfQuery
             options.View == "gc" && options.Sort is not ("self" or "duration") ||
             options.View is not ("summary" or "parsing" or "elements" or "element" or "gc" or "components") && options.Sort != "self" ||
             options.MinFrameMs is not null && options.View != "hotspots" || options.Filter is not null ||
+            options.Symbols || options.SymbolPath is not null ||
             options.FromMarker is not null && options.FromMs is not null || options.ToMarker is not null && options.ToMs is not null)
         {
             throw new ArgumentException("Query options do not apply to this view or specify conflicting time boundaries.");

@@ -36,7 +36,7 @@ internal sealed partial class PerfCommand
                 PrintLaunch(console, result, directory);
                 break;
             case "explain" when result.Explain is { } explained:
-                PrintExplained(console, result, explained);
+                PrintExplained(console, result, explained, directory);
                 break;
             case "explain":
                 PrintIntervals(console, "Longest frames and regions", result);
@@ -44,6 +44,12 @@ internal sealed partial class PerfCommand
                 {
                     WriteNext(console, directory, "--view", "explain", "--id", longest);
                 }
+                break;
+            case "cpu" when result.Cpu is { } cpu:
+                PrintCpu(console, result, cpu);
+                break;
+            case "dlls" when result.Unavailable is null:
+                PrintDlls(console, result);
                 break;
             case "regions":
                 PrintIntervals(console, options.Id is null ? "Regions, and operations outside them" : "Region " + options.Id, result);
@@ -62,7 +68,11 @@ internal sealed partial class PerfCommand
                 PrintEvents(console, result);
                 break;
         }
-        if (result.Rows.Count == 0)
+        if (result.Unavailable is { } reason)
+        {
+            console.WriteLine(reason);
+        }
+        else if (result.Rows.Count == 0)
         {
             console.WriteLine("  Nothing in this recording matches.");
         }
@@ -95,19 +105,118 @@ internal sealed partial class PerfCommand
         }
     }
 
-    private static void PrintExplained(IAnsiConsole console, ProfilerResult result, ExplainSummary explained)
+    private static void PrintExplained(IAnsiConsole console, ProfilerResult result, ExplainSummary explained, string directory)
     {
         var what = explained.Kind == "frame"
             ? explained.FirstFrame == true ? $"Frame {explained.Id}, the first frame" : $"Frame {explained.Id}"
             : $"Region {explained.Id}, {explained.Name}";
         console.WriteLine(Inv($"{what}: {explained.DurationMs:N1} ms on UI thread {explained.ThreadId}"));
+        if (explained.Cpu is { RunningMs: { } running, NotRunningMs: { } notRunning })
+        {
+            console.WriteLine($"  {Cell("Running on the CPU", 44)}{Ms(running, 10)}{Percentage(running * 100 / explained.DurationMs),7}");
+            console.WriteLine($"  {Cell("Not running", 44)}{Ms(notRunning, 10)}{Percentage(notRunning * 100 / explained.DurationMs),7}");
+        }
         console.WriteLine();
         WriteColumns(console, $"{"Where the time went",-46}", $"{"ms",10}{"times",15}");
         foreach (var step in result.Rows.OfType<StepTimeRow>())
         {
             console.WriteLine(Inv($"  {Cell(step.Name, 44)}{Ms(step.Ms, 10)}{Percentage(step.Percent),7}{(step.Kind == "outside" ? "" : step.Occurrences.ToString("N0", CultureInfo.InvariantCulture)),8}"));
         }
+        if (explained is not { AppFunctions: { } own, HottestFunctions: { } hottest })
+        {
+            return;
+        }
+        console.WriteLine();
+        WriteFunctions(console, "Your app's functions, including what they call", own);
+        console.WriteLine();
+        WriteFunctions(console, "Hottest functions", hottest);
+        WriteNext(console, directory, own.FirstOrDefault(function => function.Name is not null) is { } first
+            ? ["--view", "cpu", "--id", explained.Id, "--filter", $"{first.Module}!{first.Name}"]
+            : ["--view", "cpu", "--id", explained.Id]);
     }
+
+    private static void WriteFunctions(IAnsiConsole console, string title, List<FunctionTime> functions)
+    {
+        WriteColumns(console, $"{title,-58}", $"{"ms",10}");
+        foreach (var function in functions)
+        {
+            console.WriteLine($"  {Cell(FunctionName(function.Module, function.Name), 56)}{Ms(function.Ms, 10)}{Percentage(function.Percent),7}");
+        }
+        if (functions.Count == 0)
+        {
+            console.WriteLine("  None were seen in this time.");
+        }
+    }
+
+    private static void PrintCpu(IAnsiConsole console, ProfilerResult result, CpuSummary cpu)
+    {
+        var threads = cpu.ThreadId is { } thread
+            ? (cpu.Threads.Any(busy => busy.ThreadId == thread && busy.UiThread == true) ? "UI thread " : "thread ") + Inv($"{thread}")
+            : "all threads";
+        console.WriteLine(cpu.Ms is { } total
+            ? Inv($"CPU time of {threads}: {total:N1} ms")
+            : Inv($"CPU samples of {threads}: {cpu.Samples:N0}"));
+        console.WriteLine();
+        if (cpu.Function is { } one)
+        {
+            console.WriteLine(FunctionName(one.Module, one.Name));
+            console.WriteLine($"  {Cell("In the function itself", 44)}{Ms(one.SelfMs, 10)}{Percentage(one.SelfPercent),7}");
+            console.WriteLine($"  {Cell("Including what it calls", 44)}{Ms(one.InclusiveMs, 10)}{Percentage(one.InclusivePercent),7}");
+            foreach (var (kind, title) in new[] { ("caller", "Called by"), ("callee", "Calls") })
+            {
+                console.WriteLine();
+                WriteCalls(console, title, result.Rows.OfType<CallRow>().Where(row => row.Kind == kind));
+            }
+            return;
+        }
+        if (result.Rows.OfType<CallRow>().Any())
+        {
+            WriteCalls(console, "Calls", result.Rows.OfType<CallRow>());
+            return;
+        }
+        if (cpu.ThreadId is null && cpu.Threads.Count > 1)
+        {
+            WriteColumns(console, $"{"Busiest threads",-46}", $"{"ms",10}");
+            foreach (var busy in cpu.Threads.Take(5))
+            {
+                console.WriteLine($"  {Cell(Inv($"{busy.ThreadId}") + (busy.UiThread == true ? ", UI thread" : ""), 44)}{Ms(busy.Ms, 10)}{Percentage(busy.Percent),7}");
+            }
+            console.WriteLine();
+        }
+        WriteColumns(console, $"{"Functions",-42}", $"{"self ms",9}{"",6}{"inclusive ms",14}");
+        foreach (var function in result.Rows.OfType<FunctionRow>())
+        {
+            console.WriteLine($"  {Cell(FunctionName(function.Module, function.Name), 40)}{Ms(function.SelfMs, 9)}{Percentage(function.SelfPercent),6}{Ms(function.InclusiveMs, 14)}{Percentage(function.InclusivePercent),6}");
+        }
+    }
+
+    /// <summary>Writes a tree with the numbers first. Deep calls and long names then only make the line longer.</summary>
+    private static void WriteCalls(IAnsiConsole console, string title, IEnumerable<CallRow> calls)
+    {
+        WriteColumns(console, "", $"{"ms",12}{"",6}{"self ms",10}  {title}");
+        foreach (var call in calls)
+        {
+            console.Profile.Out.Writer.WriteLine($"  {Ms(call.Ms, 10)}{Percentage(call.Percent),6}{Ms(call.SelfMs, 10)}  " +
+                new string(' ', 2 * call.Depth) + FunctionName(call.Module, call.Name) + (call.More == true ? " ..." : ""));
+        }
+    }
+
+    private static void PrintDlls(IAnsiConsole console, ProfilerResult result)
+    {
+        WriteColumns(console, $"{"DLL",-52}", $"{"loaded at ms",14}{"disk reads",12}");
+        foreach (var dll in result.Rows.OfType<DllRow>())
+        {
+            console.WriteLine($"  {Cell(dll.Name, 50)}{Ms(dll.LoadMs, 14)}{dll.HardFaults?.ToString("N0", CultureInfo.InvariantCulture),12}");
+        }
+    }
+
+    /// <summary>C# names say where they are from. Others need their module.</summary>
+    private static string FunctionName(string module, string? name) => (module, name) switch
+    {
+        (ProfilerSymbols.UnknownModule, _) => name ?? "unknown code",
+        (_, null) => module + " (no symbols)",
+        _ => name.Contains('.', StringComparison.Ordinal) && !name.Contains("::", StringComparison.Ordinal) ? name : $"{module}!{name}",
+    };
 
     private static void PrintIntervals(IAnsiConsole console, string title, ProfilerResult result)
     {

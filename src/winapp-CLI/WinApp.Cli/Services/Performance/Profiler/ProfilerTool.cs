@@ -56,7 +56,11 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
     }
 
     /// <summary>Runs one profiler command and returns what it printed to standard output.</summary>
-    public async Task<string> RunAsync(ProfilerInstallation profiler, IReadOnlyList<string> arguments, bool json, CancellationToken token)
+    /// <param name="progress">
+    /// Gets each line of standard error as soon as it is written. Without it, the user sees them at the end.
+    /// </param>
+    public async Task<string> RunAsync(ProfilerInstallation profiler, IReadOnlyList<string> arguments, bool json, CancellationToken token,
+        Action<string>? progress = null)
     {
         var environment = new Dictionary<string, string>();
         // With --json nobody sees the profiler's one-time telemetry notice, so it sends nothing until it was shown.
@@ -67,13 +71,13 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
         ProcessRunResult result;
         try
         {
-            result = await runner.RunAsync(new(profiler.Executable, arguments, Environment: environment), cancellationToken: token);
+            result = await runner.RunAsync(new(profiler.Executable, arguments, Environment: environment), onErrorLine: progress, cancellationToken: token);
             if (result.ExitCode is NoDotNet or NoDotNetVersion && Environment.GetEnvironmentVariable("DOTNET_ROOT") is null &&
                 ProfilerSourceBuild.FindTool("dotnet.exe") is { } dotnet)
             {
                 // A .NET installed for one user is on PATH but unknown to programs that need it.
                 environment["DOTNET_ROOT"] = Path.GetDirectoryName(dotnet)!;
-                result = await runner.RunAsync(new(profiler.Executable, arguments, Environment: environment), cancellationToken: token);
+                result = await runner.RunAsync(new(profiler.Executable, arguments, Environment: environment), onErrorLine: progress, cancellationToken: token);
             }
         }
         catch (Win32Exception ex)
@@ -83,7 +87,7 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
         token.ThrowIfCancellationRequested();
         if (result.ExitCode == 0)
         {
-            if (!json && result.StandardError.Trim() is { Length: > 0 } notes)
+            if (!json && progress is null && result.StandardError.Trim() is { Length: > 0 } notes)
             {
                 await Console.Error.WriteLineAsync(notes);
             }

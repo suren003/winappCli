@@ -10,6 +10,10 @@ internal static class ExplainView
     {
         if (options.Id is null)
         {
+            if (options.Symbols || options.SymbolPath is not null)
+            {
+                throw new ArgumentException("--symbols and --symbol-path name the functions of one frame or region. Add its --id.");
+            }
             return;
         }
         ProfilerIntervals.ValidateId(options.Id, "cfr");
@@ -24,7 +28,7 @@ internal static class ExplainView
     {
         if (options.Id is not null)
         {
-            return await ReadOneAsync(session, options.Id, token);
+            return await ReadOneAsync(session, options, options.Id, token);
         }
         var range = ProfilerQuery.SelectedRange(session.Capture, options, session.Whole);
         var frames = await ProfilerFrames.ReadAsync(session, token);
@@ -41,44 +45,65 @@ internal static class ExplainView
         };
     }
 
-    private static async Task<ProfilerFindings> ReadOneAsync(ProfilerSession session, string id, CancellationToken token)
+    private static async Task<ProfilerFindings> ReadOneAsync(ProfilerSession session, PerfQueryOptions options, string id, CancellationToken token)
     {
-        var interval = await ProfilerIntervals.FindAsync(session, id, token);
-        if (interval.Row.DurationMs is null)
-        {
-            throw new InvalidDataException(interval.Row.FromMs is null
-                ? $"Frame {id} was already running when the recording began, so the recording doesn't have all of it."
-                : $"Frame {id} was still running when the recording ended, so the recording doesn't have all of it.");
-        }
-        var answer = await session.AskAsync("attribution", [interval.IsFrame ? "--tick" : "--region", interval.NumberText],
+        var interval = await ProfilerIntervals.FindWholeAsync(session, id, token);
+        var attribution = session.AskAsync("attribution",
+            [interval.IsFrame ? "--tick" : "--region", interval.NumberText, "--top", "1000", "--group-unnamed"],
             ProfilerAnswersContext.Default.AttributionAnswer, null, token);
+        var code = session.AppCodeAsync(token);
+        await Task.WhenAll(attribution, code);
+        var answer = await attribution;
+        var app = await code;
         var row = interval.Row;
         var from = session.ToCapture(answer.StartMilliseconds);
         var to = session.ToCapture(answer.EndMilliseconds);
         var elapsed = answer.ElapsedMilliseconds;
         var steps = answer.Phases.Select(phase => new StepTimeRow(phase.Kind == "Wait" ? "wait" : "step", phase.Name ?? "unknown",
             phase.Provider, phase.ExclusiveMilliseconds, Percent(phase.ExclusiveMilliseconds), phase.InclusiveMilliseconds,
-            phase.Occurrences, phase.Unpaired > 0 ? phase.Unpaired : null)).ToList();
+            phase.SampledCpuMilliseconds, phase.Occurrences, phase.Unpaired > 0 ? phase.Unpaired : null)).ToList();
         if (answer.Unphased is { Milliseconds: > 0 } outside)
         {
-            steps.Add(new("outside", "Outside these steps", null, outside.Milliseconds, Percent(outside.Milliseconds), outside.Milliseconds, 1, null));
+            steps.Add(new("outside", "Outside these steps", null, outside.Milliseconds, Percent(outside.Milliseconds), outside.Milliseconds,
+                outside.SampledCpuMilliseconds, 1, null));
         }
         var isFirst = interval.IsFrame && LaunchView.IsRecorded(session.Capture) && ProfilerFrames.First(await ProfilerFrames.ReadAsync(session, token))?.Id == row.Id;
+
+        List<string> limitations =
+            ["A step's ms are elapsed time on this UI thread without the steps inside it, so the steps add up to the whole duration."];
+        if (answer.Phases.Any(phase => phase.Unpaired > 0))
+        {
+            limitations.Add("Some steps have only their start or their end in the recording. Their time counts for the step around them.");
+        }
+        IntervalCpu? running = null;
+        List<FunctionTime>? own = null;
+        List<FunctionTime>? hottest = null;
+        if (answer.Cpu is { Availability: not "Unavailable" } cpu)
+        {
+            running = new(cpu.OnCpuMilliseconds, cpu.NotObservedRunningMilliseconds, cpu.Samples ?? 0, cpu.SampleIntervalMilliseconds);
+            own = [.. app.Own(cpu.Inclusive).Take(options.Limit).Select(Time)];
+            hottest = [.. cpu.Exclusive.Take(options.Limit).Select(Time)];
+            limitations.Add(CpuView.SamplesNote(cpu.SampleIntervalMilliseconds) + " The app's functions overlap when they call each other.");
+            if (cpu.Availability == "Partial")
+            {
+                limitations.Add("Some samples are missing from the recording, so these times can be too low. --view cpu says why.");
+            }
+            limitations.AddRange(ProfilerSymbols.Hints(options, own.Concat(hottest).Select(function => (function.Module, function.Name))));
+        }
+        else
+        {
+            limitations.Add(app.HasSamples ? answer.Cpu.Note ?? "The CPU samples of this time can't be used." : CpuView.NotRecorded);
+        }
         return new()
         {
             Rows = [.. steps.OrderByDescending(step => step.Ms)],
             Range = new(from, to),
-            Explain = new(row.Id!, row.Kind, row.Name, answer.ThreadId, from, to, elapsed, isFirst ? true : null),
-            Limitations =
-            [
-                "Times are elapsed time on this UI thread, not CPU time. A step's ms leave out the steps inside it, so the rows add up to the whole duration.",
-                .. answer.Phases.Any(phase => phase.Unpaired > 0)
-                    ? ["Some steps have only their start or their end in the recording. Their time counts for the step around them."]
-                    : Array.Empty<string>(),
-                .. answer.CaptureWarnings ?? [],
-            ],
+            Explain = new(row.Id!, row.Kind, row.Name, answer.ThreadId, from, to, elapsed, isFirst ? true : null, running, own, hottest),
+            Limitations = [.. limitations, .. answer.CaptureWarnings ?? []],
         };
 
-        double? Percent(double ms) => elapsed > 0 ? ms * 100 / elapsed : null;
+        double? Percent(double? ms) => elapsed > 0 ? ms * 100 / elapsed : null;
+
+        FunctionTime Time(SampledFunction function) => new(function.Function, function.Module, function.Ms, Percent(function.Ms));
     }
 }

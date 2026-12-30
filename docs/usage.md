@@ -2428,8 +2428,8 @@ for app-side commit and surface-update timings. Use marker or millisecond bounds
 comparisons. See the [performance guide](guides/winui-performance.md) for the
 complete start/mark/stop/query workflow and interpretation limits.
 
-Use `--view launch` to find the slowest step of a launch, and `--view explain` to see where
-the time of one frame went. See
+Use `--view launch` to find the slowest step of a launch, `--view explain` to see where
+the time of one frame went, and `--view cpu` to see which functions used the CPU. See
 [Explain a slow WinUI launch or frame](guides/winui-profiler-views.md).
 
 ### ui

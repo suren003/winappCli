@@ -78,30 +78,32 @@ internal sealed partial class PerfCommand : Command, IShortDescription
             Subcommands.Add(command);
         }
 
-        var analyze = new Command("analyze", "Answer questions about a recording from its capture directory. The answers are kept there, and the ETL files stay as they are. The views launch, explain, regions, objects, and raw-events use WinUI Profiler, which winapp builds once after you allow it. A partial answer returns a nonzero exit code.");
+        var analyze = new Command("analyze", "Answer questions about a recording from its capture directory. The answers are kept there, and the ETL files stay as they are. The views launch, explain, cpu, dlls, regions, objects, and raw-events use WinUI Profiler, which winapp builds once after you allow it. A partial answer returns a nonzero exit code.");
         var directory = new Argument<string>("directory") { Description = "Capture directory containing capture.json and its ETL files." };
-        var view = new Option<string>("--view") { Description = "summary, parsing, elements, element, frames, hotspots, events, calls, call, gc, resources, or components (Microsoft.UI.Reactor apps). These use WinUI Profiler: launch, explain, regions, objects, or raw-events.", DefaultValueFactory = _ => "summary" };
-        var limit = new Option<int>("--limit") { Description = "Rows per page, 1-100. --view launch lists every step by default.", DefaultValueFactory = _ => 10 };
+        var view = new Option<string>("--view") { Description = "summary, parsing, elements, element, frames, hotspots, events, calls, call, gc, resources, or components (Microsoft.UI.Reactor apps). These use WinUI Profiler: launch, explain, cpu, dlls, regions, objects, or raw-events.", DefaultValueFactory = _ => "summary" };
+        var limit = new Option<int>("--limit") { Description = "Rows per page, 1-100. The default for --view launch, and for --view cpu with --depth or --filter, is 100.", DefaultValueFactory = _ => 10 };
         var offset = new Option<int>("--offset") { Description = "Zero-based row offset.", DefaultValueFactory = _ => 0 };
         var maxBytes = new Option<int>("--max-bytes") { Description = "Whole JSON response byte budget, 4096-1048576.", DefaultValueFactory = _ => 16384 };
         var from = new Option<double?>("--from-ms") { Description = "Range start relative to capture readiness." };
         var to = new Option<double?>("--to-ms") { Description = "Range end relative to capture readiness." };
         var fromMarker = new Option<string?>("--from-marker") { Description = "Range start at a recorded marker." };
         var toMarker = new Option<string?>("--to-marker") { Description = "Range end at a recorded marker." };
-        var elementId = new Option<string?>("--id") { Description = "ID from this capture: an element for --view element, a call for --view call, a frame (c11) or region (r262) for --view explain or raw-events, a region for --view regions, an object (o17) for --view objects, or optionally an interval for --view gc." };
+        var elementId = new Option<string?>("--id") { Description = "ID from this capture: an element for --view element, a call for --view call, a frame (c11) or region (r262) for --view explain, cpu, or raw-events, a region for --view regions, an object (o17) for --view objects, or optionally an interval for --view gc." };
         var type = new Option<string?>("--type") { Description = "Part of an observed type name for --view elements, element, or objects." };
         var elementFilter = new Option<string?>("--element") { Description = "Trace-local element ID for --view events, or an element's address in the app, such as 0x22E82A10B40, for --view objects." };
-        var filter = new Option<string?>("--filter") { Description = "Part of an x:Name for --view objects, or of an event name for --view raw-events." };
+        var filter = new Option<string?>("--filter") { Description = "Part of a function's name for --view cpu, to see what called it and what it called; of a DLL's path for --view dlls; of an x:Name for --view objects; or of an event name for --view raw-events." };
         var thread = new Option<uint?>("--thread") { Description = "Restrict to an ETW thread ID." };
         var provider = new Option<string?>("--provider") { Description = "Provider GUID for the events view." };
         var eventFilter = new Option<string?>("--event") { Description = "Exact event name or evidence ID for the events view." };
-        var sort = new Option<string>("--sort") { Description = "Ranking: self, inclusive, or count for summary/elements/components; duration for gc.", DefaultValueFactory = _ => "self" };
-        var depth = new Option<int?>("--depth") { Description = "Expansion depth, 0-4. Defaults: call 2, element 0. Call trees show instrumented operations, not CPU stacks." };
+        var sort = new Option<string>("--sort") { Description = "Ranking: self, inclusive, or count for summary/elements/components; self or inclusive for cpu; disk-reads for dlls; duration for gc.", DefaultValueFactory = _ => "self" };
+        var depth = new Option<int?>("--depth") { Description = "Expansion depth, 0-4 for --view call (default 2) and element (default 0), which show instrumented operations. 1-64 for --view cpu, to see its functions as a tree of calls." };
         var family = new Option<string?>("--family") { Description = "Exact operation family for --view calls, for example layout, frames, composition, input, or initialization; element or visual for --view objects; xaml, composition, or other for --view raw-events." };
+        var symbols = new Option<bool>("--symbols") { Description = "Download the names of Windows, WinUI, and .NET functions for --view cpu and for explain --id from the Microsoft Symbol Server, and look for the app's own symbol files (PDBs) next to its exe. The capture keeps the names." };
+        var symbolPath = new Option<string?>("--symbol-path") { Description = "Folders or symbol servers with more symbol files, separated by semicolons. Also works without --symbols, and then downloads nothing from Microsoft." };
         var minFrameMs = new Option<double?>("--min-frame-ms") { Description = "Minimum complete Frame or Reactor render-pass duration for --view hotspots (default: 16.67 ms), or minimum duration to list for --view explain (default: 0)." };
         analyze.Arguments.Add(directory);
         foreach (var option in new Option[] { view, limit, offset, maxBytes, from, to, fromMarker, toMarker,
-            elementId, type, elementFilter, filter, thread, provider, eventFilter, sort, depth, family, minFrameMs })
+            elementId, type, elementFilter, filter, thread, provider, eventFilter, sort, depth, family, minFrameMs, symbols, symbolPath })
         {
             analyze.Options.Add(option);
         }
@@ -112,12 +114,14 @@ internal sealed partial class PerfCommand : Command, IShortDescription
                 parse.GetValue(maxBytes), parse.GetValue(from), parse.GetValue(to), parse.GetValue(fromMarker),
                 parse.GetValue(toMarker), parse.GetValue(elementId), parse.GetValue(type), parse.GetValue(elementFilter),
                 parse.GetValue(thread), parse.GetValue(provider), parse.GetValue(eventFilter), parse.GetRequiredValue(sort),
-                parse.GetValue(depth), parse.GetValue(family), parse.GetValue(minFrameMs), parse.GetValue(filter));
+                parse.GetValue(depth), parse.GetValue(family), parse.GetValue(minFrameMs), parse.GetValue(filter),
+                parse.GetValue(symbols), parse.GetValue(symbolPath));
             var sortGiven = parse.GetResult(sort) is { Implicit: false };
             if (ProfilerQuery.Has(options.View))
             {
                 ProfilerQuery.Validate(options, sortGiven);
-                if (options.View == "launch" && parse.GetResult(limit) is not { Implicit: false })
+                if ((options.View == "launch" || options.View == "cpu" && (options.Depth is not null || options.Filter is not null)) &&
+                    parse.GetResult(limit) is not { Implicit: false })
                 {
                     options = options with { Limit = 100 };
                 }
@@ -436,7 +440,28 @@ internal sealed partial class PerfCommand : Command, IShortDescription
 
     /// <summary>Writes a command to copy. It goes around the console's word wrap, which would cut it into pieces.</summary>
     private static void WriteCommandLine(IAnsiConsole console, string label, IEnumerable<string> arguments) =>
-        console.Profile.Out.Writer.WriteLine($"{label}: winapp {string.Join(' ', arguments.Select(WindowsCommandLine.EscapeArgument))}");
+        console.Profile.Out.Writer.WriteLine($"{label}: winapp {string.Join(' ', arguments.Select(Quote))}");
+
+    private static readonly System.Buffers.SearchValues<char> ShellCharacters = System.Buffers.SearchValues.Create("'&|;,()<>{}@#");
+
+    /// <summary>
+    /// Quotes an argument so that PowerShell passes it on unchanged. Function names and lists of folders can have characters
+    /// that would otherwise start something else, such as a second command.
+    /// </summary>
+    internal static string Quote(string argument)
+    {
+        if (argument.AsSpan().IndexOfAny('`', '$') >= 0)
+        {
+            return $"'{argument.Replace("'", "''", StringComparison.Ordinal)}'";
+        }
+        var quoted = WindowsCommandLine.EscapeArgument(argument);
+        if (quoted != argument || argument.AsSpan().IndexOfAny(ShellCharacters) < 0)
+        {
+            return quoted;
+        }
+        var backslashes = argument.Length - argument.TrimEnd('\\').Length;
+        return $"\"{argument}{new string('\\', backslashes)}\"";
+    }
 
     /// <summary>Says what is missing from a partial answer. Returns the command's exit code.</summary>
     private static int CoverageExitCode(PerfCoverage coverage, bool json)

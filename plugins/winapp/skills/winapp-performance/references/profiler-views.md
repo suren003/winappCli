@@ -1,7 +1,7 @@
 # Explain a slow launch or frame
 
 These `perf analyze` views use WinUI Profiler. They answer what the other views can't: which launch
-step was slow, and where all the time of one frame went.
+step was slow, where all the time of one frame went, and which functions used the CPU.
 
 ## Before the first query
 
@@ -42,6 +42,32 @@ a navigation, a first load, a flyout or dialog, or a focus change, and ends with
 `--view regions --id r262` lists what ran in it.
 
 A frame has the same ID in `frames`, `hotspots`, and here. `f12` is a frame that only these views have.
+
+## Slow functions
+
+Record with `--profile-stacks all`, which needs `--profile-mode elevated`. Then `explain --id` also
+returns `appFunctions` (the app's own functions with everything they call), `hottestFunctions`, and in
+`cpu` how long the thread ran (`runningMs`) and how long it didn't (`notRunningMs`).
+
+```powershell
+winapp perf analyze .\traces\startup --view explain --id c11 --symbols --json
+winapp perf analyze .\traces\startup --view cpu --id c11 --sort inclusive --json
+winapp perf analyze .\traces\startup --view cpu --id c11 --filter PriceHistoryChart.MeasureOverride --json
+winapp perf analyze .\traces\startup --view dlls --json
+```
+
+- `--filter` returns rows of the kind `caller` and `callee`, and the function itself in `cpu.function`.
+  `--depth 10` returns the calls as a tree, without those that only lead to one other call.
+- C# functions and the app's own C++ functions have names. For those of Windows, WinUI, and .NET, add
+  `--symbols` once per recording. It downloads files from Microsoft's symbol server, which can take
+  several minutes, so allow the command that long.
+- A row without `name` stands for all functions of a DLL that have no name. The module `?` is code
+  outside of all DLLs, which Windows, .NET, and graphics drivers create while they run.
+- `dlls` lists the DLLs in the order the app loaded them. `hardFaults` counts how often Windows read a
+  part of one from the disk, which makes the first start after a restart slower. `--sort disk-reads`
+  puts the highest first, and `--filter` takes a part of the path.
+- These times come from one sample per millisecond. Don't draw conclusions from a few milliseconds.
+  Time that a thread waits isn't in them.
 
 ## Elements and events
 

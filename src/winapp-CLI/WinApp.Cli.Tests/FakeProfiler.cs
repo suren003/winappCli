@@ -25,7 +25,10 @@ internal sealed class FakeProfiler : IProcessRunner
         ["launch"] = _ => Json(Launch),
         ["frames"] = _ => Json(Frames),
         ["interesting"] = _ => Json(Interesting),
-        ["attribution"] = _ => Json(Attribution),
+        ["attribution"] = _ => Json(Attribution(NoCpu)),
+        ["cpu"] = _ => Json(Cpu("", samples: 0)),
+        ["dlls"] = _ => Json("""{ "Recorded": false, "Note": "The trace has no image events.", "Total": 0, "Dlls": [] }"""),
+        ["symbolize"] = _ => Json(Symbolize(failed: 0)),
         ["objects"] = _ => Json(Objects),
         ["timeline"] = _ => Json(Timeline),
         ["events"] = _ => Json(Events),
@@ -33,6 +36,19 @@ internal sealed class FakeProfiler : IProcessRunner
     };
 
     public IEnumerable<string> Commands => Runs.Select(run => run[0]);
+
+    /// <summary>
+    /// Makes the recording one with CPU samples, of a C# app that spends most of a frame in the C function <c>sin</c>.
+    /// </summary>
+    public void AddCpuSamples()
+    {
+        Answers["attribution"] = _ => Json(Attribution(FrameCpu));
+        Answers["cpu"] = arguments => Json(Cpu(arguments.Contains("--functions") ? $", \"Functions\": {Functions}"
+            : arguments.Contains("--tree") ? $", \"Tree\": {Tree}"
+            : arguments.Contains("--function") ? $", \"Function\": {Callers}"
+            : ""));
+        Answers["dlls"] = _ => Json(Dlls);
+    }
 
     public static ProcessRunResult Json(string text) => new(0, text, "");
 
@@ -102,9 +118,71 @@ internal sealed class FakeProfiler : IProcessRunner
           { "Type": "Frame", "Name": "Frame", "ThreadId": 7, "FrameNumber": 1, "StartMilliseconds": 10, "StopMilliseconds": 30, "RegionId": 262, "TickId": 1, "DurationMilliseconds": 20 } ]
         """;
 
-    private const string Attribution = """
+    public const string NoCpu = """
+        { "availability": "Unavailable", "note": "The session has no CPU samples.", "samples": null, "onCpuMilliseconds": null, "notObservedRunningMilliseconds": null, "exclusive": [], "inclusive": [] }
+        """;
+
+    private const string FrameCpu = """
+        { "availability": "Available", "note": "Function times come from samples.", "sampleIntervalMilliseconds": 1, "samples": 18, "onCpuMilliseconds": 18, "notObservedRunningMilliseconds": 2,
+          "exclusive": [
+            { "module": "ucrtbase.dll", "frame": "ucrtbase.dll!sin", "samples": 12, "ms": 12 },
+            { "module": "App.dll", "frame": "App.dll!App.Chart.MeasureOverride", "samples": 3, "ms": 3 },
+            { "module": "?", "frame": null, "samples": 2, "ms": 2 },
+            { "module": "DWrite.dll", "frame": null, "samples": 1, "ms": 1 } ],
+          "inclusive": [
+            { "module": "App.dll", "frame": "App.dll!App.Program.Main", "samples": 18, "ms": 18, "enclosing": true },
+            { "module": "App.exe", "frame": "App.exe!wmain", "samples": 18, "ms": 18, "enclosing": false },
+            { "module": "Microsoft.UI.Xaml.dll", "frame": "Microsoft.UI.Xaml.dll!CUIElement::Measure", "samples": 17, "ms": 17, "enclosing": false },
+            { "module": "App.dll", "frame": "App.dll!App.Chart.MeasureOverride", "samples": 15, "ms": 15, "enclosing": false },
+            { "module": "App.dll", "frame": "App.dll!App.App_XamlTypeInfo.XamlTypeInfoProvider.GetXamlTypeByName", "samples": 2, "ms": 2, "enclosing": false },
+            { "module": "App.Data.dll", "frame": "App.Data.dll!App.Data.Prices.Load", "samples": 1, "ms": 1, "enclosing": false } ] }
+        """;
+
+    public static string Cpu(string more, int samples = 40, string executable = @"C:\\app\\App.exe") => $$"""
+        { "Sampling": { "IntervalMs": 1, "Samples": {{samples}}, "Dropped": 0, "SymbolizedUtc": null, "Note": null }, "Samples": {{samples}},
+          "Threads": [ { "ThreadId": 7, "Samples": 30, "Ms": 30, "UiThread": true }, { "ThreadId": 8, "Samples": 10, "Ms": 10, "UiThread": false } ],
+          "Exclusive": [], "Inclusive": [],
+          "Modules": [ { "Name": "ntoskrnl.exe", "FilePath": "C:\\Windows\\System32\\ntoskrnl.exe" }, { "Name": "App.exe", "FilePath": "{{executable}}" },
+            { "Name": "App.dll", "FilePath": null } ]{{more}} }
+        """;
+
+    private const string Functions = """
+        { "Sort": "self", "Offset": 0, "Returned": 4, "Total": 9, "NextOffset": 4, "Rows": [
+            { "Module": "ucrtbase.dll", "Frame": "sin", "Named": true, "SelfSamples": 20, "SelfMs": 20, "InclusiveSamples": 22, "InclusiveMs": 22 },
+            { "Module": "App.dll", "Frame": "App.Chart.MeasureOverride", "Named": true, "SelfSamples": 8, "SelfMs": 8, "InclusiveSamples": 30, "InclusiveMs": 30 },
+            { "Module": "?", "Frame": null, "Named": false, "SelfSamples": 6, "SelfMs": 6, "InclusiveSamples": 6, "InclusiveMs": 6 },
+            { "Module": "DWrite.dll", "Frame": null, "Named": false, "SelfSamples": 4, "SelfMs": 4, "InclusiveSamples": 5, "InclusiveMs": 5 } ] }
+        """;
+
+    private const string Tree = """
+        [ { "Module": "App.exe", "Frame": "wmain", "Samples": 40, "Ms": 40, "SelfSamples": 0, "SelfMs": 0, "Truncated": false, "Children": [
+            { "Module": "App.dll", "Frame": "App.Program.Main", "Samples": 40, "Ms": 40, "SelfSamples": 0, "SelfMs": 0, "Truncated": true, "Children": [
+              { "Module": "Microsoft.UI.Xaml.dll", "Frame": "CUIElement::Measure", "Samples": 30, "Ms": 30, "SelfSamples": 0, "SelfMs": 0, "Truncated": false, "Children": [
+                { "Module": "App.dll", "Frame": "App.Chart.MeasureOverride", "Samples": 30, "Ms": 30, "SelfSamples": 8, "SelfMs": 8, "Truncated": true, "Children": [
+                  { "Module": "App.dll", "Frame": "App.Chart.Points", "Samples": 22, "Ms": 22, "SelfSamples": 0, "SelfMs": 0, "Truncated": false, "Children": [
+                    { "Module": "ucrtbase.dll", "Frame": "sin", "Samples": 22, "Ms": 22, "SelfSamples": 20, "SelfMs": 20, "Truncated": true, "Children": [] } ] } ] } ] },
+              { "Module": "DWrite.dll", "Frame": null, "Samples": 5, "Ms": 5, "SelfSamples": 4, "SelfMs": 4, "Truncated": false, "Children": [] } ] } ] } ]
+        """;
+
+    private const string Callers = """
+        { "Text": "sin", "Matches": [ { "Module": "ucrtbase.dll", "Frame": "sin", "SelfSamples": 20, "SelfMs": 20, "InclusiveSamples": 22, "InclusiveMs": 22 } ],
+          "Selected": { "Module": "ucrtbase.dll", "Frame": "sin", "SelfSamples": 20, "SelfMs": 20, "InclusiveSamples": 22, "InclusiveMs": 22 },
+          "Callers": [ { "Module": "App.dll", "Frame": "App.Chart.Points", "Samples": 22, "Ms": 22, "SelfSamples": 0, "SelfMs": 0, "Truncated": true, "Children": [] } ],
+          "Callees": [ { "Module": "ucrtbase.dll", "Frame": "__remainder", "Samples": 2, "Ms": 2, "SelfSamples": 2, "SelfMs": 2, "Truncated": false, "Children": [] } ] }
+        """;
+
+    private const string Dlls = """
+        { "Recorded": true, "HardFaultsRecorded": true, "Note": null, "Offset": 0, "Returned": 2, "Total": 3, "NextOffset": 2, "Dlls": [
+            { "Path": "C:\\Windows\\System32\\ntdll.dll", "LoadMilliseconds": 1.5, "HardFaults": 3 },
+            { "Path": "C:\\app\\App.dll", "LoadMilliseconds": 4, "HardFaults": null } ] }
+        """;
+
+    public static string Symbolize(int failed) =>
+        $$"""{ "SymbolPath": "", "Modules": 3, "Resolved": 1, "NotFound": 2, "Failed": {{failed}}, "Named": 10, "Addresses": 12 }""";
+
+    public static string Attribution(string cpu) => $$"""
         { "path": "session.sqlite", "scope": "Tick", "id": 1, "threadId": 7, "trigger": null, "startMilliseconds": 10, "endMilliseconds": 30, "elapsedMilliseconds": 20,
-          "cpu": { "availability": "Unavailable", "note": "The trace has no CPU samples.", "samples": null, "onCpuMilliseconds": null, "notObservedRunningMilliseconds": null, "exclusive": [], "inclusive": [] },
+          "cpu": {{cpu}},
           "phases": [
             { "provider": "Microsoft-Windows-XAML", "name": "RenderWalk", "kind": "Work", "occurrences": 1, "clipped": 0, "unpaired": 0, "inclusiveMilliseconds": 5, "exclusiveMilliseconds": 5 },
             { "provider": "Microsoft-Windows-XAML-Diagnostics", "name": "MeasureOverride", "kind": "Work", "occurrences": 314, "clipped": 0, "unpaired": 2, "inclusiveMilliseconds": 14, "exclusiveMilliseconds": 12 } ],

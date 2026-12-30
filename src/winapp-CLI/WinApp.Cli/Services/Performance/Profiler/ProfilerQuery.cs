@@ -16,7 +16,10 @@ internal sealed class ProfilerFindings
     public PerfRange? Range { get; init; }
     public LaunchSummary? Launch { get; init; }
     public ExplainSummary? Explain { get; init; }
+    public CpuSummary? Cpu { get; init; }
     public ObjectRow? Object { get; init; }
+    /// <summary>Why the recording can't answer the question.</summary>
+    public string? Unavailable { get; init; }
     public string[] Limitations { get; init; } = [];
 }
 
@@ -28,6 +31,8 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
     private sealed record View(string[] Options, bool NeedsFrameIds,
         Func<ProfilerSession, PerfQueryOptions, CancellationToken, Task<ProfilerFindings>> Read)
     {
+        /// <summary>What <c>--sort</c> accepts.</summary>
+        public string[] Sorts { get; init; } = [];
         /// <summary>Refuses option values the view can't use.</summary>
         public Action<PerfQueryOptions>? Validate { get; init; }
         /// <summary>Refuses recordings the view can't answer for.</summary>
@@ -35,11 +40,14 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
     }
 
     private static readonly string[] Range = ["--from-ms", "--to-ms", "--from-marker", "--to-marker"];
+    private static readonly string[] Symbols = ["--symbols", "--symbol-path"];
 
     private static readonly Dictionary<string, View> Views = new(StringComparer.Ordinal)
     {
         ["launch"] = new([], true, LaunchView.ReadAsync) { Check = LaunchView.Check },
-        ["explain"] = new(["--id", "--thread", "--min-frame-ms", .. Range], true, ExplainView.ReadAsync) { Validate = ExplainView.Validate },
+        ["explain"] = new(["--id", "--thread", "--min-frame-ms", .. Symbols, .. Range], true, ExplainView.ReadAsync) { Validate = ExplainView.Validate },
+        ["cpu"] = new(["--id", "--thread", "--filter", "--sort", "--depth", .. Symbols, .. Range], false, CpuView.ReadAsync) { Sorts = ["self", "inclusive"], Validate = CpuView.Validate },
+        ["dlls"] = new(["--filter", "--sort", .. Range], false, DllsView.ReadAsync) { Sorts = [DllsView.DiskReads] },
         ["regions"] = new(["--id", "--thread", .. Range], true, RegionsView.ReadAsync) { Validate = RegionsView.Validate },
         ["objects"] = new(["--id", "--element", "--family", "--type", "--filter"], false, ObjectsView.ReadAsync) { Validate = ObjectsView.Validate },
         ["raw-events"] = new(["--id", "--thread", "--family", "--filter", .. Range], true, RawEventsView.ReadAsync) { Validate = RawEventsView.Validate },
@@ -74,6 +82,8 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
             ("--provider", options.Provider is not null),
             ("--event", options.Event is not null),
             ("--sort", sortGiven),
+            ("--symbols", options.Symbols),
+            ("--symbol-path", options.SymbolPath is not null),
         ];
         foreach (var (name, given) in all)
         {
@@ -82,6 +92,10 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
                 throw new ArgumentException($"{name} does not apply to --view {options.View}.");
             }
         }
+        if (sortGiven && !view.Sorts.Contains(options.Sort))
+        {
+            throw new ArgumentException($"--sort must be {string.Join(" or ", view.Sorts)} with --view {options.View}.");
+        }
         if (options is { FromMs: not null, FromMarker: not null } or { ToMs: not null, ToMarker: not null })
         {
             throw new ArgumentException("Give each end of the time range once, in milliseconds or as a marker.");
@@ -89,6 +103,10 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
         if (options.MinFrameMs is { } minimum && !(double.IsFinite(minimum) && minimum >= 0))
         {
             throw new ArgumentException("--min-frame-ms must be 0 or more.");
+        }
+        if (options.SymbolPath is not null && string.IsNullOrWhiteSpace(options.SymbolPath))
+        {
+            throw new ArgumentException("--symbol-path must name a folder or a symbol server.");
         }
         view.Validate?.Invoke(options);
     }
@@ -101,6 +119,7 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
         // A wrong marker shouldn't cost the time to read the recording.
         _ = SelectedRange(capture, options, new(double.MinValue, double.MaxValue));
         await using var session = await sessions.OpenAsync(capture, view.NeedsFrameIds, json, token);
+        await ProfilerSymbols.AddAsync(session, options, json, token);
         var findings = await view.Read(session, options, token);
         var rows = findings.Total is null ? findings.Rows.Skip(options.Offset).Take(options.Limit).ToList() : [.. findings.Rows];
         var total = (int)Math.Min(findings.Total ?? findings.Rows.Count, int.MaxValue);
@@ -111,8 +130,10 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
             Range = findings.Range ?? session.Whole,
             Coverage = session.Coverage,
             StillRecording = session.StillRecording ? true : null,
+            Unavailable = findings.Unavailable,
             Launch = findings.Launch,
             Explain = findings.Explain,
+            Cpu = findings.Cpu,
             Object = findings.Object,
             Rows = rows,
             Total = total,
@@ -137,14 +158,23 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
     internal static void Fit(ProfilerResult result, int maxBytes)
     {
         maxBytes -= Encoding.UTF8.GetByteCount(Environment.NewLine);
+        List<FunctionTime>?[] functions = [result.Explain?.AppFunctions, result.Explain?.HottestFunctions];
         while (JsonSerializer.SerializeToUtf8Bytes(result, ProfilerResultContext.Default.ProfilerResult).Length > maxBytes)
         {
-            if (result.Rows.Count <= 1)
+            // The longest list gives way first. Only the rows have another page.
+            if (functions.MaxBy(list => list?.Count ?? 0) is { Count: > 1 } longest && longest.Count >= result.Rows.Count)
+            {
+                longest.RemoveAt(longest.Count - 1);
+            }
+            else if (result.Rows.Count > 1)
+            {
+                result.Rows.RemoveAt(result.Rows.Count - 1);
+                result.NextOffset = result.Offset + result.Rows.Count;
+            }
+            else
             {
                 throw new ArgumentException("The query envelope cannot fit --max-bytes; increase the budget or narrow the query.");
             }
-            result.Rows.RemoveAt(result.Rows.Count - 1);
-            result.NextOffset = result.Offset + result.Rows.Count;
             result.ByteBudgetLimited = true;
         }
     }
