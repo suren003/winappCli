@@ -79,7 +79,7 @@ internal sealed partial class PerfCommand
             }
             console.WriteLine();
         }
-        PrintImportWarnings(console, list.Warnings);
+        PrintWarnings(console, list.Warnings);
         if (list.Processes.Count > 0)
         {
             // Parts of Windows such as Explorer often have the most events.
@@ -122,12 +122,12 @@ internal sealed partial class PerfCommand
                 .AddRow(new Text("Not in it"), new Text(string.Join(", ", result.Coverage.NotRecorded))));
         }
         console.WriteLine();
-        PrintImportWarnings(console, result.Warnings);
+        PrintWarnings(console, result.Warnings);
         WriteNext(console, result.Directory, result.Views.Contains("summary") ? [] :
             ["--view", result.Views.Contains("launch") ? "launch" : "explain"]);
     }
 
-    private static void PrintImportWarnings(IAnsiConsole console, List<string> warnings)
+    private static void PrintWarnings(IAnsiConsole console, List<string> warnings)
     {
         foreach (var warning in warnings)
         {

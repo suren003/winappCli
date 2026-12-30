@@ -2489,6 +2489,13 @@ winapp perf import .\startup.etl --app MyApp --output .\traces\startup
 Profiler, so that `perf analyze` can read it. Without `--app`, it lists the apps in the file. See
 [Import a recording from another tool](guides/winui-profiler-views.md#import-a-recording-from-another-tool).
 
+```powershell
+winapp perf open .\traces\startup
+```
+
+`perf open` shows a finished capture in a window, in the desktop app of WinUI Profiler. See
+[Browse a recording yourself](guides/winui-profiler-views.md#browse-a-recording-yourself).
+
 ### ui
 
 Inspect and interact with running Windows app UIs using UI Automation (UIA). Run `winapp ui --help`

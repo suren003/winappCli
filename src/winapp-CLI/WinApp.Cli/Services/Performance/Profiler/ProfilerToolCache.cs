@@ -13,6 +13,7 @@ namespace WinApp.Cli.Services.Performance.Profiler;
 internal sealed class ProfilerToolCache(IWinappDirectoryService directories)
 {
     internal const string Executable = "WinUIProfiler.Cli.exe";
+    internal const string AppExecutable = "WinUIProfiler.App.exe";
     private const string Receipt = ".winapp-complete";
 
     /// <summary>The apps the native parts can connect to. They are built for all of them.</summary>
@@ -23,13 +24,13 @@ internal sealed class ProfilerToolCache(IWinappDirectoryService directories)
     /// <summary>The folder of a complete build that has <paramref name="parts"/>, or null when it must be built first.</summary>
     internal string? Find(ProfilerParts parts)
     {
-        var full = Entry(ProfilerParts.Full);
-        if (IsComplete(full, ProfilerParts.Full))
+        // The build with the native parts reads recordings too.
+        if (parts == ProfilerParts.Reader && Find(ProfilerParts.Full) is { } full)
         {
             return full;
         }
-        var reader = Entry(ProfilerParts.Reader);
-        return parts == ProfilerParts.Reader && IsComplete(reader, ProfilerParts.Reader) ? reader : null;
+        var entry = Entry(parts);
+        return IsComplete(entry, parts) ? entry : null;
     }
 
     /// <summary>The folder of a complete build that has <paramref name="parts"/>, built now when there is none.</summary>
@@ -39,9 +40,9 @@ internal sealed class ProfilerToolCache(IWinappDirectoryService directories)
         {
             return existing;
         }
-        if (parts == ProfilerParts.Full && !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        if (parts != ProfilerParts.Reader && !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
         {
-            throw new PlatformNotSupportedException("Building WinUI Profiler with its native parts needs Windows 11.");
+            throw new PlatformNotSupportedException($"Building {ProfilerSourceBuild.Name(parts)} needs Windows 11.");
         }
         var entry = Entry(parts);
         var root = Directory.CreateDirectory(Path.GetDirectoryName(entry)!).FullName;
@@ -85,8 +86,12 @@ internal sealed class ProfilerToolCache(IWinappDirectoryService directories)
     private string Entry(ProfilerParts parts) =>
         Path.Join(directories.GetGlobalWinappDirectory().FullName, "tools", "WinUIProfiler", Key(parts));
 
-    private static string Key(ProfilerParts parts) =>
-        $"{ProfilerSourceBuild.Revision}-{Platform}{(parts == ProfilerParts.Reader ? "-reader" : "")}";
+    private static string Key(ProfilerParts parts) => $"{ProfilerSourceBuild.Revision}-{Platform}" + parts switch
+    {
+        ProfilerParts.Reader => "-reader",
+        ProfilerParts.App => "-app",
+        _ => "",
+    };
 
     private static async Task<FileStream> AcquireAsync(string path, CancellationToken token)
     {
@@ -138,11 +143,16 @@ internal sealed class ProfilerToolCache(IWinappDirectoryService directories)
 
     internal static IEnumerable<string> RequiredFiles(ProfilerParts parts)
     {
-        string[] common = [Executable, "WinUIProfiler.Cli.dll", "WinUIProfiler.Cli.deps.json",
-            "WinUIProfiler.Cli.runtimeconfig.json", "WinUIProfiler.Core.dll", "LICENSE", "NOTICE.md"];
+        var program = Path.GetFileNameWithoutExtension(parts == ProfilerParts.App ? AppExecutable : Executable);
+        string[] common = [program + ".exe", program + ".dll", program + ".deps.json", program + ".runtimeconfig.json",
+            "WinUIProfiler.Core.dll", "LICENSE", "NOTICE.md"];
         if (parts == ProfilerParts.Reader)
         {
             return common;
+        }
+        if (parts == ProfilerParts.App)
+        {
+            common = [.. common, program + ".pri", "Microsoft.UI.Xaml.dll"];
         }
         return
         [

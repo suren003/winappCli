@@ -105,6 +105,35 @@ public class ProfilerToolTests : BaseCommandTests
     }
 
     [TestMethod]
+    public async Task TheDesktopAppIsABuildOfItsOwn()
+    {
+        var token = TestContext.CancellationToken;
+        TestAnsiConsole.Input.PushTextWithEnter("y");
+        var app = await Tool().LocateAsync(ProfilerParts.App, json: false, token);
+
+        Assert.AreEqual("WinUIProfiler.App.exe", Path.GetFileName(app.Executable));
+        Assert.IsTrue(File.Exists(app.Executable));
+        Assert.Contains("desktop app needs Git, PowerShell,", TestAnsiConsole.Output);
+        // It has no command line, so it can't read a recording.
+        Assert.IsNull(Cache().Find(ProfilerParts.Reader));
+        var full = await Cache().GetAsync(ProfilerParts.Full, null, token);
+        Assert.AreEqual(full, Cache().Find(ProfilerParts.Reader));
+        Assert.AreEqual(app.Directory, Cache().Find(ProfilerParts.App));
+        Assert.AreEqual(2, _builds);
+    }
+
+    [TestMethod]
+    public async Task AFolderWithATooLongPathForTheDesktopAppIsSaidBeforeTheBuild()
+    {
+        var stage = _tempDirectory.CreateSubdirectory(new string('a', 80)).FullName;
+
+        var error = await Assert.ThrowsExactlyAsync<PathTooLongException>(() => ProfilerSourceBuild.BuildAsync(
+            new(stage, stage, "x64", ProfilerParts.App, null), TestContext.CancellationToken));
+
+        Assert.Contains("Set WINAPP_CLI_CACHE_DIRECTORY to a folder with a shorter path", error.Message);
+    }
+
+    [TestMethod]
     public async Task TheFirstUseAsksAndRemembersTheAnswer()
     {
         TestAnsiConsole.Input.PushTextWithEnter("y");
@@ -156,6 +185,10 @@ public class ProfilerToolTests : BaseCommandTests
         var noNativeParts = await Assert.ThrowsExactlyAsync<ProfilerException>(() =>
             Tool().LocateAsync(ProfilerParts.Full, json: true, TestContext.CancellationToken));
         Assert.Contains("Build-Cli.ps1", noNativeParts.Message);
+        var noApp = await Assert.ThrowsExactlyAsync<ProfilerException>(() =>
+            Tool().LocateAsync(ProfilerParts.App, json: true, TestContext.CancellationToken));
+        Assert.Contains("Build-App.ps1", noApp.Message);
+        Assert.EndsWith(Path.Join(own, "App") + ".", noApp.Message);
 
         Environment.SetEnvironmentVariable(ProfilerTool.DirectoryVariable, _tempDirectory.FullName);
         var wrongFolder = await Assert.ThrowsExactlyAsync<ProfilerException>(() =>

@@ -178,6 +178,16 @@ winapp perf compare .\before.json .\after.json --json
 A step in `launch.notReached`, an empty list with a reason in `limitations`, or `coverage.complete: false`
 is missing evidence, not zero.
 
+## For the user to look at
+
+```powershell
+winapp perf open .\traces\scroll --json
+```
+
+This opens a finished recording in a window on the user's desktop. Run it only when they want to go
+through the recording themselves; `perf analyze` answers your own questions. The first time takes about
+three minutes, because winapp builds the desktop app of WinUI Profiler, which needs Visual Studio.
+
 ## Recording from another tool
 
 ```powershell

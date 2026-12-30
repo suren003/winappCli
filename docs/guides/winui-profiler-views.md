@@ -508,6 +508,18 @@ All of them accept `--limit`, `--offset`, `--max-bytes`, and `--json` like the
   `--element 0x22E82A10B40` finds an object by the address that `raw-events` or a debugger shows.
 - A step or an event the recording doesn't have is listed as missing, not as zero.
 
+## Browse a recording yourself
+
+```powershell
+winapp perf open .\traces\scroll
+```
+
+This shows a finished recording in the desktop app of WinUI Profiler. There you can go through its
+frames, elements, and events in a window, without a command for each question.
+
+The app doesn't show what winapp adds to a recording: markers, window response times, process
+counters, and snapshots. Use `perf analyze` for those.
+
 ## Allow WinUI Profiler
 
 The commands on this page use WinUI Profiler, a tool from the
@@ -516,11 +528,17 @@ winapp asks before the first use, then downloads its source code and builds it. 
 half a minute and needs Git and the .NET SDK 10.0.403 or a later 10.0 version. The other views of
 `perf analyze` don't need it.
 
-`perf snapshot`, and recording an app
-[with your own WinUI DLLs](winui-performance.md#see-what-your-winui-build-changes), also need the
-C++ parts of WinUI Profiler. winapp builds them before the first use. That takes about three
-minutes and also needs Windows 11, PowerShell, the Windows SDK 10.0.26100.0, and Visual Studio
-2022 or 2026 (or its Build Tools) with the C++ tools for x64 and ARM64.
+Some commands need more of WinUI Profiler, which winapp builds when you use them for the first
+time:
+
+- `perf snapshot`, and recording an app
+  [with your own WinUI DLLs](winui-performance.md#see-what-your-winui-build-changes), need its C++
+  parts.
+- `perf open` needs its desktop app.
+
+Each of the two takes about three minutes and also needs Windows 11, PowerShell, the Windows SDK
+10.0.26100.0, and Visual Studio 2022 or 2026 (or its Build Tools) with the C++ tools for x64 and
+ARM64.
 
 A script or agent can't answer winapp's question. Allow it once for your account:
 
@@ -535,7 +553,8 @@ where it stays is described in the
 [security guidance](../security.md#winui-profiler).
 
 To use a profiler you built yourself, set `WINAPP_PROFILER_DIR` to the folder with
-`WinUIProfiler.Cli.exe`. winapp then never asks or builds.
+`WinUIProfiler.Cli.exe`. winapp then never asks or builds. For `perf open`, copy the
+folder with your `WinUIProfiler.App.exe` into it and name it `App`.
 
 ## Import a recording from another tool
 

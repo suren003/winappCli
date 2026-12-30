@@ -66,10 +66,7 @@ internal sealed class ProfilerSessions(ProfilerTool tool, PerfCaptureService cap
             flushed.Directory = capture.Directory;
             capture = flushed;
         }
-        if (capture.Target is null || capture.ReadyQpc is null)
-        {
-            throw new InvalidDataException("The recording never reached the app, so there is nothing to analyze. " + capture.Error);
-        }
+        EnsureReachedApp(capture);
         // Both read the whole trace, so they run at the same time.
         var analysis = withFrameIds && PerfAnalysisStore.CanOpen(capture) &&
             !File.Exists(Path.Join(capture.Directory, FolderName, FrameIds.FileName))
@@ -88,6 +85,15 @@ internal sealed class ProfilerSessions(ProfilerTool tool, PerfCaptureService cap
                 await ((Task)analysis).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
             throw;
+        }
+    }
+
+    /// <summary>A recording that ended before it saw the app has no events and no clock to place them on.</summary>
+    internal static void EnsureReachedApp(PerfCaptureDocument capture)
+    {
+        if (capture.Target is null || capture.ReadyQpc is null)
+        {
+            throw new InvalidDataException("The recording never reached the app, so there is nothing to analyze. " + capture.Error);
         }
     }
 
@@ -267,7 +273,7 @@ internal sealed class ProfilerSessions(ProfilerTool tool, PerfCaptureService cap
         var files = names.Select(name => Path.Join(capture.Directory, name)).Where(File.Exists).ToArray();
         if (files.Length > 1)
         {
-            throw new InvalidDataException("This recording has several trace files. WinUI Profiler can read only one, so this view isn't available for it.");
+            throw new InvalidDataException("This recording has several trace files. WinUI Profiler can read only one, so it can't show this recording.");
         }
         if (files.Length == 0)
         {
@@ -350,10 +356,14 @@ internal sealed class ProfilerSession : IAsyncDisposable
     internal ProfilerSession(ProfilerTool tool, ProfilerInstallation profiler, PerfCaptureDocument capture, string folder,
         ProfilerSessionInfo info, Task<PerfAnalysis>? analysis, bool json)
     {
-        if (info.StartQpc is not { } start || info.QpcFrequency is not { } frequency)
+        if (info.QpcFrequency is not { } frequency)
         {
             throw new ProfilerException(ProfilerException.Unavailable,
                 "The WinUI Profiler that read this recording is too old for this winapp version, because it doesn't say when the recording starts.");
+        }
+        if (info.StartQpc is not { } start)
+        {
+            throw new InvalidDataException("The recording has no events of the app, so there is nothing to show. Use the app while it is recorded, and retry.");
         }
         if (frequency != capture.Frequency)
         {

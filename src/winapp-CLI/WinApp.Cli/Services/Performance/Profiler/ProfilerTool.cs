@@ -9,11 +9,12 @@ using WinApp.Cli.Telemetry;
 namespace WinApp.Cli.Services.Performance.Profiler;
 
 /// <summary>A WinUI Profiler this winapp can run.</summary>
-/// <param name="Directory">The folder with <c>WinUIProfiler.Cli.exe</c>.</param>
+/// <param name="Directory">The folder with its program.</param>
 /// <param name="Identity">Differs between profilers that can read a trace differently.</param>
-internal sealed record ProfilerInstallation(string Directory, string Identity)
+/// <param name="FileName">The name of the program: the command line, or the desktop app.</param>
+internal sealed record ProfilerInstallation(string Directory, string Identity, string FileName = ProfilerToolCache.Executable)
 {
-    public string Executable => Path.Join(Directory, ProfilerToolCache.Executable);
+    public string Executable => Path.Join(Directory, FileName);
 }
 
 /// <summary>
@@ -25,7 +26,8 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
     /// <summary>A folder with the user's own WinUI Profiler build, used instead of the version winapp builds.</summary>
     internal const string DirectoryVariable = "WINAPP_PROFILER_DIR";
 
-    private const string TelemetryOptOutVariable = "WINUI_TOOLS_TELEMETRY_OPTOUT";
+    internal const string TelemetryOptOutVariable = "WINUI_TOOLS_TELEMETRY_OPTOUT";
+    private const string OwnAppFolder = "App";
     private const string AllowCommand = "winapp config set perf.profiler allow";
 
     // The .NET host's exit codes for "no .NET found" and "not the .NET version this program needs".
@@ -54,7 +56,9 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
             }
             directory = await BuildAsync(parts, json, token);
         }
-        return new(directory, Version(directory));
+        return parts == ProfilerParts.App
+            ? new(directory, "", ProfilerToolCache.AppExecutable)
+            : new(directory, Version(directory));
     }
 
     /// <summary>Runs one profiler command and returns what it printed to standard output.</summary>
@@ -136,6 +140,12 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
             throw new ProfilerException(ProfilerException.Unavailable,
                 $"{DirectoryVariable} is set to '{directory}', but there is no {ProfilerToolCache.Executable} in it. Set it to the full path of a WinUI Profiler build, or clear it.");
         }
+        if (parts == ProfilerParts.App)
+        {
+            var app = new ProfilerInstallation(Path.Join(directory, OwnAppFolder), "", ProfilerToolCache.AppExecutable);
+            return File.Exists(app.Executable) ? app : throw new ProfilerException(ProfilerException.Unavailable,
+                $"The WinUI Profiler in {DirectoryVariable} ('{directory}') has no desktop app. Build it with its scripts\\Build-App.ps1 and copy the folder with {ProfilerToolCache.AppExecutable} to {app.Directory}.");
+        }
         if (parts == ProfilerParts.Full && !File.Exists(Path.Join(directory, "ConnectionPayloads", "manifest.json")))
         {
             throw new ProfilerException(ProfilerException.Unavailable,
@@ -172,9 +182,7 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
     {
         if (!json)
         {
-            await Console.Error.WriteLineAsync(parts == ProfilerParts.Reader
-                ? "Building WinUI Profiler for the first use..."
-                : "Building WinUI Profiler and its native parts for the first use...");
+            await Console.Error.WriteLineAsync($"Building {ProfilerSourceBuild.Name(parts)} for the first use...");
         }
         try
         {

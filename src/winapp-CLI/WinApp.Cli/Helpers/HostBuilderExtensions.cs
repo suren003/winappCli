@@ -97,6 +97,7 @@ internal static class StoreHostBuilderExtensions
             .AddSingleton<Services.Performance.Profiler.SnapshotComparison>()
             .AddSingleton<Services.Performance.Profiler.CompareService>()
             .AddSingleton<Services.Performance.PerfImporter>()
+            .AddSingleton<Services.Performance.Profiler.ProfilerDesktopApp>()
             .AddSingleton<IXamlTriageService, XamlTriageService>()
             .AddSingleton<ICrashDumpService, CrashDumpService>()
             .AddSingleton(AnsiConsole.Console)
