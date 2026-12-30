@@ -45,9 +45,10 @@ A frame has the same ID in `frames`, `hotspots`, and here. `f12` is a frame that
 
 ## Slow functions
 
-Record with `--profile-stacks all`, which needs `--profile-mode elevated`. Then `explain --id` also
-returns `appFunctions` (the app's own functions with everything they call), `hottestFunctions`, and in
-`cpu` how long the thread ran (`runningMs`) and how long it didn't (`notRunningMs`).
+Record with `--profile-stacks all` (`run`) or `--stacks all` (`perf start`), which shows a UAC prompt.
+Then `explain --id` also returns `appFunctions` (the app's own functions with everything they call),
+`hottestFunctions`, and in `cpu` how long the thread ran (`runningMs`) and how long it didn't
+(`notRunningMs`).
 
 ```powershell
 winapp perf analyze .\traces\startup --view explain --id c11 --symbols --json

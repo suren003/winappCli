@@ -74,6 +74,12 @@ If a worker disappears, status reports failure rather than success. A later
 `stop` attempts cleanup only when the recorded process and ETW session identities
 still match. Unknown loss remains unknown after recovery.
 
+`perf start` records without administrator rights. Add `--mode elevated` to record
+window focus changes as well, or
+[`--stacks all`](#record-functions-dll-loads-and-hard-page-faults) to record
+functions. Windows then shows one administrator approval (UAC) prompt, and the
+[rules for the output directory](#record-startup-layout) of an elevated recording apply.
+
 The output directory must be empty. Keep it until you no longer need the evidence,
 and move captures only after stopping them.
 
@@ -119,6 +125,36 @@ launching when you need its startup.
 If an elevated recorder is terminated unexpectedly, its recording keeps running
 until its size limit, the next elevated recording, or until you stop it from an
 administrator terminal with `logman stop WinApp-Perf-<capture-id> -ets`.
+
+## Record functions, DLL loads, and hard page faults
+
+```powershell
+winapp run . --profile .\traces\startup --profile-stacks all --profile-duration-sec 10 --detach
+winapp perf start --app MyWinUIApp --stacks all --duration-sec 10 --output .\traces\scroll
+```
+
+With `all`, the recording also has:
+
+- The C++ and C# functions that each thread runs. Windows checks 1,000 times a second
+  what every processor is running.
+- Every DLL that the app loads.
+- Hard page faults: a thread had to wait until Windows had read memory from disk.
+
+`perf analyze` shows [the functions](winui-profiler-views.md#find-the-functions-that-use-the-cpu)
+and [the DLLs](winui-profiler-views.md#see-which-dlls-were-loaded). Windows Performance Analyzer
+(WPA) can also open `trace.etl`.
+
+`all` turns on elevated recording, so Windows shows one administrator approval (UAC)
+prompt, and the [rules for the output directory](#record-startup-layout) apply. It
+can't be combined with `--profile-mode attach` or `--mode attach`.
+
+Windows records these events for all programs, about 10 MB per second, so keep the
+recording short. Recording functions also slows the app down a little. Compare
+times between recordings without `all`, and use `all` to find the cause.
+
+Windows allows only a few recordings of this kind at once, including those of other
+tools such as Windows Performance Recorder. If it refuses, `run` fails before the app
+starts. End another recording and try again.
 
 ## Analyze the recording
 
@@ -389,7 +425,7 @@ winapp perf analyze .\traces\scroll --view gc --id gc7
 Use a returned GC interval ID in place of `gc7` to inspect its boundaries and evidence.
 New captures request informational CLR GC and suspension events automatically.
 No extra flag is needed for either `perf start` or `run --profile`. Allocation
-sampling, heap dumps, forced collections, and runtime rundown are not requested.
+sampling, heap dumps, and forced collections are not requested.
 
 Collection rows show generation, reason, collection type and start-to-end lifetime.
 A **background collection's lifetime is not a pause**. Suspension rows keep the
@@ -416,10 +452,11 @@ fails explicitly instead of reporting zero pauses. Native apps may emit no CLR
 events, and older captures cannot gain GC events that were never recorded.
 
 Disk/file I/O, managed lock contention, JIT compilation, CPU scheduling and GPU activity
-are not included. Physical disk/file tracing requires a separate system-tracing
-workflow and its permissions; it is not another event source this private logger
-can enable. Logical network or file-request duration, where separately recorded,
-also does not by itself prove UI blocking.
+are not included. What each thread ran, DLL loads, and hard page faults are recorded only
+[on request](#record-functions-dll-loads-and-hard-page-faults). Physical disk/file
+tracing requires a separate system-tracing workflow and its permissions. Logical
+network or file-request duration, where separately recorded, also does not by itself
+prove UI blocking.
 
 ## Compare process resource cost
 
@@ -517,8 +554,10 @@ composition work, GPU execution, displayed FPS, or input-to-display latency.
   Temporal proximity alone does not prove causation.
 - Independent compositor scrolling may produce little layout activity. Missing
   layout or realization events do not prove smooth scrolling or broken
-  virtualization. The views on this page don't use CPU samples, kernel waits or GPU data;
-  for functions, see [Find the functions that use the CPU](winui-profiler-views.md#find-the-functions-that-use-the-cpu).
+  virtualization. Which functions the threads run is recorded only
+  [on request](#record-functions-dll-loads-and-hard-page-faults), and has
+  [its own view](winui-profiler-views.md#find-the-functions-that-use-the-cpu).
+  Kernel waits and GPU attribution are not captured.
 - Element IDs and pointers are valid only within this capture. Source, names and
   parent relationships exist only where emitted; they are not a complete visual
   tree or a mapping to UI Automation IDs. Attaching after creation often leaves
@@ -550,7 +589,10 @@ and Controls.Perf providers, plus optional XAML-Profiler, Microsoft.UI.Xaml.Cont
 CLR GC, DirectComposition, and Reactor
 (`Microsoft-UI-Reactor-Perf`, render passes, component renders, and memo skips only) events.
 Elevated recordings add window focus changes and the sources listed in `markers.json`.
-Controls.Debug, kernel tracing, CPU sampling, and EventPipe are not enabled. Where Windows rejects a
+With `--profile-stacks all` or `--stacks all`, Windows also records running functions, DLL
+loads, hard page faults, and starting and ending processes and threads, and .NET
+reports where its functions are in memory.
+Controls.Debug and EventPipe are not enabled. Where Windows rejects a
 narrower event-ID filter, PID filtering stays enabled and the corresponding
 `providerStates` entry has `eventIdFilterApplied: false`.
 That fallback can record additional informational GC, composition, or XAML diagnostics data
@@ -563,7 +605,8 @@ evidence does not read window titles, UI text, or input values.
 A recording without administrator rights holds nothing about other programs. An
 elevated recording also has other running copies of your app, the names of programs
 that show their first window meanwhile, and the process and thread IDs of window
-focus changes.
+focus changes. With functions, it also has the names and command lines of all running
+programs.
 
 Keep captures local and review them before sharing. A filtered query does not
 sanitize the raw files.
@@ -572,7 +615,7 @@ sanitize the raw files.
 |---|---|
 | No usable events | Verify the real WinUI app PID, record again, and exercise navigation or scrolling while recording |
 | Runtime not observed | Confirm the target loads `Microsoft.UI.Xaml.dll`; a launcher, non-WinUI app, or already-exited process is not a supported target |
-| Native access error | Use an app running under your own account and inspect the native error; winapp elevates only the startup recorder, and only with `run --profile-mode elevated` |
+| Native access error | Use an app running under your own account and inspect the native error; winapp elevates only the recorder, and only for an elevated recording |
 | Unsupported descriptors or payloads | Keep the ETL and runtime version for investigation; unsupported events are not decoded using an unrelated installed manifest |
 | Partial tail after app exit | Recording is finalized normally; analyze the retained events. For more reliable final-moment coverage, stop recording before closing the app |
 | Loss or file cap | Use a shorter focused scenario; target-resident private buffers may be lost at exit |

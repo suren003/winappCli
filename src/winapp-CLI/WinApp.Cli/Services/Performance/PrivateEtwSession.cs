@@ -30,6 +30,7 @@ internal sealed unsafe class PrivateEtwSession : IDisposable
     private const uint PackageIdFilterType = 0x80000010;
     private const uint PrivateLoggerMode = 0x800;
     private const uint SequentialFileMode = 1;
+    private const uint SystemLoggerMode = 0x02000000;
     internal const int SystemBufferKiB = 256;
     private const int StringBytes = 2048;
     private EVENT_TRACE_PROPERTIES_V2* properties;
@@ -53,8 +54,9 @@ internal sealed unsafe class PrivateEtwSession : IDisposable
     {
     }
 
+    /// <param name="kernelEvents">Events of Windows itself to record as well, about every process. Needs <paramref name="elevated"/>.</param>
     public PrivateEtwSession(string name, Guid sessionId, PerfEtwScope scope, string outputPath, int maximumSizeMiB,
-        IPrivateEtwApi? api = null, bool elevated = false)
+        IPrivateEtwApi? api = null, bool elevated = false, EVENT_TRACE_FLAG kernelEvents = default)
     {
         if (scope.IsEmpty)
         {
@@ -106,6 +108,14 @@ internal sealed unsafe class PrivateEtwSession : IDisposable
                 properties->MinimumBuffers = 64;
                 properties->MaximumBuffers = 512;
                 properties->LogFileMode = SequentialFileMode;
+                if (kernelEvents != default)
+                {
+                    AllowSampling();
+                    properties->MinimumBuffers = 128;
+                    properties->MaximumBuffers = 1024;
+                    properties->LogFileMode |= SystemLoggerMode;
+                    properties->EnableFlags = kernelEvents;
+                }
             }
             properties->LoggerNameOffset = (uint)sizeof(EVENT_TRACE_PROPERTIES_V2);
             properties->LogFileNameOffset = properties->LoggerNameOffset + StringBytes;
@@ -113,16 +123,38 @@ internal sealed unsafe class PrivateEtwSession : IDisposable
             fixed (char* sessionName = name)
             {
                 ulong started;
-                Check(this.api.Start(&started, sessionName, (EVENT_TRACE_PROPERTIES*)properties), "StartTrace");
+                var result = this.api.Start(&started, sessionName, (EVENT_TRACE_PROPERTIES*)properties);
+                if (result == WIN32_ERROR.ERROR_NO_SYSTEM_RESOURCES && !isPrivate)
+                {
+                    throw new InvalidOperationException(
+                        "Windows can't start another recording because too many are already running. End other recordings, " +
+                        "for example in Windows Performance Recorder, and try again. 'logman query -ets', run as administrator, lists them.");
+                }
+                Check(result, "StartTrace");
                 handle = started;
                 active = true;
+            }
+            if (kernelEvents != default)
+            {
+                Check(this.api.RecordStacks(handle, PerfKernelEvents.WithStacks), "TraceSetInformation(stacks)");
             }
         }
         catch
         {
-            Free();
+            Dispose();
             throw;
         }
+    }
+
+    private void AllowSampling()
+    {
+        var result = api.AllowSampling();
+        if (result == WIN32_ERROR.ERROR_NOT_ALL_ASSIGNED)
+        {
+            throw new InvalidOperationException("Your account doesn't have the right to record CPU functions. " +
+                "In Windows it is called 'Profile system performance'. Ask your administrator for it, or record without CPU functions.");
+        }
+        Check(result, "AdjustTokenPrivileges");
     }
 
     private static EVENT_FILTER_DESCRIPTOR* CreateScopeFilter(PerfEtwScope scope, out void* data)
@@ -370,6 +402,10 @@ internal unsafe interface IPrivateEtwApi
     WIN32_ERROR Enable(ulong handle, Guid* provider, byte level, ulong keywords, ENABLE_TRACE_PARAMETERS* parameters);
     WIN32_ERROR Flush(ulong handle, char* name, EVENT_TRACE_PROPERTIES* properties);
     WIN32_ERROR Stop(ulong handle, char* name, EVENT_TRACE_PROPERTIES* properties);
+    /// <summary>Turns on this process's right to record functions.</summary>
+    WIN32_ERROR AllowSampling();
+    /// <summary>Records <paramref name="events"/> of Windows itself with the functions that led to them.</summary>
+    WIN32_ERROR RecordStacks(ulong handle, ReadOnlySpan<CLASSIC_EVENT_ID> events);
 }
 
 internal sealed unsafe class NativePrivateEtwApi : IPrivateEtwApi
@@ -387,6 +423,11 @@ internal sealed unsafe class NativePrivateEtwApi : IPrivateEtwApi
 
     public WIN32_ERROR Stop(ulong handle, char* name, EVENT_TRACE_PROPERTIES* properties) =>
         PInvoke.ControlTrace(handle, name, properties, EVENT_TRACE_CONTROL.EVENT_TRACE_CONTROL_STOP);
+
+    public WIN32_ERROR AllowSampling() => PerfKernelEvents.AllowSampling();
+
+    public WIN32_ERROR RecordStacks(ulong handle, ReadOnlySpan<CLASSIC_EVENT_ID> events) =>
+        PInvoke.TraceSetInformation(handle, TRACE_QUERY_INFO_CLASS.TraceStackTracingInfo, MemoryMarshal.AsBytes(events));
 }
 
 internal sealed class PerfEtwTargetNotReadyException() : Win32Exception(21,

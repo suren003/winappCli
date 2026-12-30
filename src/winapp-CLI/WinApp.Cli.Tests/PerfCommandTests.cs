@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.DependencyInjection;
 using WinApp.Cli.Commands;
+using WinApp.Cli.Services;
 using WinApp.Cli.Services.Performance;
 
 namespace WinApp.Cli.Tests;
@@ -18,8 +19,10 @@ namespace WinApp.Cli.Tests;
 [DoNotParallelize]
 public class PerfCommandTests : BaseCommandTests
 {
+    private readonly PerfEtwTests.FakeEtwApi etw = new() { StartedHandle = 123 };
     private FakeSystemUiQuery systemQuery = null!;
     private FakeUiAutomationService uiAutomation = null!;
+    private Task<int>? elevatedRecorder;
 
     protected override IServiceCollection ConfigureServices(IServiceCollection services)
     {
@@ -27,7 +30,12 @@ public class PerfCommandTests : BaseCommandTests
         uiAutomation = new();
         return services
             .AddSingleton<ISystemUiQuery>(systemQuery)
-            .AddSingleton<IUiAutomation>(uiAutomation);
+            .AddSingleton<IUiAutomation>(uiAutomation)
+            .AddSingleton(provider => new PerfCaptureService(provider.GetRequiredService<IWinappDirectoryService>(),
+                provider.GetRequiredService<IAppLauncherService>())
+            {
+                StartElevatedWorker = (_, arguments) => elevatedRecorder = PerfRecorderTests.RunWorker(arguments, etw),
+            });
     }
 
     [TestMethod]
@@ -121,6 +129,9 @@ public class PerfCommandTests : BaseCommandTests
     [DataRow("perf start --app 1 --output unused --json=not-bool")]
     [DataRow("perf start --output unused --json")]
     [DataRow("perf start --pid 1 --output unused --json")]
+    [DataRow("perf start --app 1 --output unused --mode kernel --json")]
+    [DataRow("perf start --app 1 --output unused --stacks kernel --json")]
+    [DataRow("perf start --app 1 --output unused --stacks all --mode attach --json")]
     [DataRow("perf unknown --json")]
     [DataRow("perf status not-a-capture --json")]
     [DataRow("perf stop not-a-capture --json")]
@@ -1202,6 +1213,26 @@ public class PerfCommandTests : BaseCommandTests
     }
 
     [TestMethod]
+    [DataRow("--mode elevated", null)]
+    [DataRow("--stacks all", PerfStackModes.All)]
+    public async Task PerfStartRecordsARunningAppAsAdministrator(string option, string? stacks)
+    {
+        systemQuery.ProcessesById[Environment.ProcessId] = new(Environment.ProcessId, "App", 42, "App");
+        var output = Path.Join(_tempDirectory.FullName, "capture");
+        var code = await ParseAndInvokeWithCaptureAsync(GetRequiredService<PerfCommand>(),
+            ["start", "--app", $"{Environment.ProcessId}", "--output", output, .. option.Split(' ')]);
+
+        Assert.AreEqual(0, code);
+        var capture = PerfCaptureDocument.Load(output);
+        await GetRequiredService<PerfCaptureService>().ControlAsync(capture.Id, "stop", null, CancellationToken.None);
+        await elevatedRecorder!.WaitAsync(TimeSpan.FromSeconds(35));
+        Assert.AreEqual("recording", capture.State);
+        Assert.AreEqual(PerfProfileModes.Elevated, capture.Mode);
+        Assert.AreEqual(stacks, capture.Stacks);
+        Assert.AreEqual("attached; startup not recorded", capture.StartupCoverage);
+    }
+
+    [TestMethod]
     public async Task PerfStartMissingAppReturnsStructuredErrorWithoutCreatingCapture()
     {
         var output = Path.Join(_tempDirectory.FullName, "capture");
@@ -1258,9 +1289,11 @@ public class PerfCommandTests : BaseCommandTests
     }
 
     [TestMethod]
-    public async Task UnknownProfileModeIsRejected()
+    [DataRow("--profile-mode")]
+    [DataRow("--profile-stacks")]
+    public async Task UnknownProfileValueIsRejected(string option)
     {
-        var (stdout, _, code) = await InvokeProgramAsync(["run", ".", "--profile", "unused", "--profile-mode", "kernel", "--json"]);
+        var (stdout, _, code) = await InvokeProgramAsync(["run", ".", "--profile", "unused", option, "kernel", "--json"]);
         Assert.AreEqual(1, code);
         using var error = JsonDocument.Parse(stdout);
         Assert.Contains("kernel", error.RootElement.GetProperty("Error").GetString()!);
@@ -1270,6 +1303,7 @@ public class PerfCommandTests : BaseCommandTests
     [DataRow("--profile-duration-sec", "2")]
     [DataRow("--profile-max-size-mib", "2")]
     [DataRow("--profile-mode", "elevated")]
+    [DataRow("--profile-stacks", "all")]
     public async Task ProfileSettingsWithoutProfileAreRejected(string option, string value)
     {
         var command = GetRequiredService<RunCommand>();
@@ -1277,6 +1311,17 @@ public class PerfCommandTests : BaseCommandTests
         Assert.AreEqual(1, exit);
         using var error = JsonDocument.Parse(TestAnsiConsole.Output);
         Assert.Contains("require --profile", error.RootElement.GetProperty("Error").GetString()!);
+    }
+
+    [TestMethod]
+    [DataRow("--profile-stacks all --profile-mode attach", "--profile-stacks all needs an elevated recording.")]
+    public async Task ProfileSettingsThatContradictEachOtherAreRejected(string settings, string message)
+    {
+        var exit = await ParseAndInvokeWithCaptureAsync(GetRequiredService<RunCommand>(),
+            [".", "--profile", "unused", .. settings.Split(' '), "--json"]);
+        Assert.AreEqual(1, exit);
+        using var error = JsonDocument.Parse(TestAnsiConsole.Output);
+        Assert.Contains(message, error.RootElement.GetProperty("Error").GetString()!);
     }
 
     [TestMethod]

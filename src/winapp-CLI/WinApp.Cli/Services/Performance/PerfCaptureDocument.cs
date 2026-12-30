@@ -141,6 +141,7 @@ internal static partial class PerfProviders
     public static readonly Guid Operational = new("2DC72F6E-E4D1-5F58-3245-09A4243799DD");
     public static readonly Guid Controls = new("F55F7011-988D-4674-A724-E01B39DC7AF6");
     public static readonly Guid Clr = new("e13c0d23-ccbc-4e12-931b-d9cc2eee27e4");
+    public static readonly Guid ClrRundown = new("a669021c-c450-4609-a035-5af59af4df18");
     public static readonly Guid DirectComposition = new("c44219d0-f344-11df-a5e2-b307dfd72085");
     public static readonly Guid XamlProfiler = new("b3f4d2db-9f31-4f20-a04a-b9b16d5961a1");
     // The ID that earlier WinUI versions use for the same source.
@@ -192,7 +193,7 @@ internal sealed record PerfControlRequest(string Credential, string Operation,
 internal sealed record PerfControlResponse(PerfCaptureDocument? Capture, string? Error = null);
 internal sealed record PerfControlRegistration(string Id, string Directory, string Credential,
     Guid SessionId, int DurationSec, int MaxSizeMiB, PerfProcessIdentity? Worker = null, PerfProcessIdentity? Target = null,
-    string Mode = PerfProfileModes.Attach, string? LaunchStepsHash = null);
+    string Mode = PerfProfileModes.Attach, PerfRecordingOptions? Options = null, string? LaunchStepsHash = null);
 internal sealed record PerfCommandError(string Code, string Message, bool PartialOutput);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

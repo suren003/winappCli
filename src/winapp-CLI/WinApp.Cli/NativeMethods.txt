@@ -103,6 +103,10 @@ EVENT_FILTER_DESCRIPTOR
 EVENT_RECORD
 EVENT_TRACE_LOGFILEW
 TRACE_EVENT_INFO
+TraceSetInformation
+CLASSIC_EVENT_ID
+LookupPrivilegeValue
+AdjustTokenPrivileges
 EventRegister
 EventWrite
 EventUnregister

@@ -69,14 +69,15 @@ Longest frames and regions                        ms     from ms  thread  frame
 ## Find the functions that use the CPU
 
 ```powershell
-winapp run . --profile .\traces\startup --profile-mode elevated --profile-stacks all --detach
+winapp run . --profile .\traces\startup --profile-stacks all --detach
 winapp perf stop CAPTURE_ID
 winapp perf analyze .\traces\startup --view explain --id c11 --symbols
 ```
 
-With `--profile-stacks all`, the recording also notes once per millisecond which function each
-thread of your app is running. `explain` then shows how long the UI thread ran during the frame,
-and in which functions:
+With `--profile-stacks all`, or `--stacks all` for `perf start`, the recording also notes once per
+millisecond which function each thread of your app is running. That needs your approval as
+administrator; see [what is recorded](winui-performance.md#record-functions-dll-loads-and-hard-page-faults).
+`explain` then shows how long the UI thread ran during the frame, and in which functions:
 
 ```text
 Frame c11, the first frame: 591.7 ms on UI thread 36668

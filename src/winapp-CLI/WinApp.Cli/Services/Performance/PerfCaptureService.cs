@@ -21,8 +21,9 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
     internal Action<string, string> StartElevatedWorker { get; init; } = LaunchElevatedWorker;
 
     public async Task<PerfControlRegistration> PrepareAsync(string directory, int durationSec, int maxSizeMiB,
-        string mode, CancellationToken token)
+        string mode, CancellationToken token, PerfRecordingOptions? options = null)
     {
+        options ??= new();
         if (durationSec is < 1 or > 300 || maxSizeMiB is < 1 or > 1024)
         {
             throw new ArgumentException("Capture duration must be 1-300 seconds and maximum size 1-1024 MiB.");
@@ -30,6 +31,10 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
         if (mode is not (PerfProfileModes.Attach or PerfProfileModes.Elevated))
         {
             throw new ArgumentException($"Unknown profile mode '{mode}'.");
+        }
+        if (!options.IsValid(mode))
+        {
+            throw new ArgumentException($"These recording options can't be used with profile mode '{mode}'.");
         }
         var output = new DirectoryInfo(Path.GetFullPath(directory));
         output.Create();
@@ -61,7 +66,7 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
             ? PerfCaptureDirectoryLease.Open(registry.FullName) : null;
         var registration = new PerfControlRegistration(id, output.FullName,
             Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Guid.NewGuid(), durationSec, maxSizeMiB, Mode: mode,
-            LaunchStepsHash: launchSteps is null ? null : Hash(launchSteps));
+            Options: options, LaunchStepsHash: launchSteps is null ? null : Hash(launchSteps));
         var registrationPath = Path.Join(registry.FullName, "control.json");
         var registrationText = JsonSerializer.Serialize(registration, PerfJsonContext.Default.PerfControlRegistration);
         AtomicFile.WriteAllText(registrationPath, registrationText);
@@ -110,7 +115,7 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
             // A declined UAC prompt starts no worker, so there is nothing to shut down.
             capture.Error = ex is ElevationDeclinedException
                 ? ex.Message
-                : $"Performance worker readiness failed: {ex.Message.TrimEnd('.')}. Any unbound worker has a 30-second shutdown deadline.";
+                : $"Performance worker readiness failed: {ex.Message.TrimEnd('.')}. Any unbound worker has a {options.BindTimeoutSec}-second shutdown deadline.";
             capture.Save();
             throw new InvalidOperationException($"{capture.Error} Capture details: {output.FullName}", ex);
         }
@@ -139,8 +144,8 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
     }
 
     private sealed class ElevationDeclinedException(Exception inner) : InvalidOperationException(
-        "Administrator approval was declined. Accept the prompt to record startup, or use --profile-mode attach to record without elevation.",
-        inner);
+        "Administrator approval was declined. Accept the prompt, or record without it: " +
+        "use --profile-mode attach with run, or --mode attach with perf start.", inner);
 
     /// <summary>
     /// Starts an elevated capture's recording before launch, scoped to the app that is about to start. The launcher is
@@ -292,7 +297,8 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
         if (!Guid.TryParseExact(registration.Id, "N", out _) || registration.Credential.Length != 64 ||
             registration.SessionId == Guid.Empty || registration.DurationSec is < 1 or > 300 ||
             registration.MaxSizeMiB is < 1 or > 1024 ||
-            registration.Mode is not (PerfProfileModes.Attach or PerfProfileModes.Elevated))
+            registration.Mode is not (PerfProfileModes.Attach or PerfProfileModes.Elevated) ||
+            registration.Options?.IsValid(registration.Mode) == false)
         {
             throw new InvalidDataException("Invalid performance control registration.");
         }

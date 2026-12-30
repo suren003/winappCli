@@ -146,6 +146,9 @@ selection is missing. The `perfAnalyze` views that use WinUI Profiler need
 For Azure signing, supply `metadataFile` or all of `subscription`,
 `resourceGroup`, `account`, and `profile`, and authenticate non-interactively
 beforehand. See [Azure signing](usage.md#az-sign).
+An elevated performance recording still shows a Windows approval prompt: `run` with
+`profileMode: 'elevated'` or `profileStacks: 'all'`, and `perfStart` with
+`mode: 'elevated'` or `stacks: 'all'`.
 
 ## Cancel a call
 

@@ -20,15 +20,21 @@ internal static partial class PerfProviders
 {
     /// <summary>
     /// The event sources of an elevated recording: those of every recording with all diagnostics events, window
-    /// focus, and the sources of the launch steps.
+    /// focus, and the sources of the launch steps. With <paramref name="functions"/>, .NET also reports where its
+    /// functions are in memory, which names the C# functions of CPU samples. .NET leaves out the names below level 5.
     /// </summary>
-    public static PerfProvider[] Elevated(IEnumerable<PerfProvider> launchSteps)
+    public static PerfProvider[] Elevated(IEnumerable<PerfProvider> launchSteps, bool functions = false)
     {
         List<PerfProvider> providers =
         [
-            .. All.Select(p => p.Id == Diagnostics ? p with { EventIds = null } : p),
+            .. All.Select(p => p.Id == Diagnostics ? p with { EventIds = null } : functions && p.Id == Clr ? WithFunctions(p) : p),
             new(Win32k, "Microsoft-Windows-Win32k", "2000", 4, Optional: true) { Scope = PerfProviderScope.AllProcesses },
         ];
+        if (functions)
+        {
+            // Lists the functions and assemblies that a running app has loaded already.
+            providers.Add(new(ClrRundown, "Microsoft-Windows-DotNETRuntimeRundown", "78", 5, [143, 153], Optional: true));
+        }
         foreach (var step in launchSteps)
         {
             var index = providers.FindIndex(p => p.Id == step.Id);
@@ -48,6 +54,9 @@ internal static partial class PerfProviders
         }
         return [.. providers];
 
+        // 143: compiled function, 152: loaded assembly, 159: function that was compiled when the app was built.
+        static PerfProvider WithFunctions(PerfProvider clr) =>
+            clr with { Keywords = "2000000019", Level = 5, EventIds = [.. clr.EventIds!, 143, 152, 159] };
         static ulong Parse(string keywords) => ulong.Parse(keywords, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
     }
 

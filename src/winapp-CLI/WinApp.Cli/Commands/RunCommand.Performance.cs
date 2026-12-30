@@ -28,6 +28,11 @@ internal partial class RunCommand
         Description = "With --profile: 'attach' (default) records after the app starts, without elevation. 'elevated' asks for administrator approval (UAC) for the recorder only, and starts recording before launch so startup is captured. It also records the names of other programs that open a window meanwhile.",
         DefaultValueFactory = _ => PerfProfileModes.Attach,
     }.AcceptOnlyFromAmong(PerfProfileModes.Attach, PerfProfileModes.Elevated);
+    public static Option<string> ProfileStacksOption { get; } = new Option<string>("--profile-stacks")
+    {
+        Description = "With --profile: 'none' (default), or 'all' to also record which C++ and C# functions each thread runs, DLL loads, and hard page faults. 'all' turns on --profile-mode elevated. The recording then also holds the names and command lines of all running programs.",
+        DefaultValueFactory = _ => PerfStackModes.None,
+    }.AcceptOnlyFromAmong(PerfStackModes.None, PerfStackModes.All);
     public static Option<int> ProfileDurationOption { get; } = new("--profile-duration-sec")
     {
         HelpName = "seconds",
@@ -54,9 +59,10 @@ internal partial class RunCommand
             {
                 if (parseResult.GetResult(ProfileDurationOption) is { Implicit: false } ||
                     parseResult.GetResult(ProfileSizeOption) is { Implicit: false } ||
-                    parseResult.GetResult(ProfileModeOption) is { Implicit: false })
+                    parseResult.GetResult(ProfileModeOption) is { Implicit: false } ||
+                    parseResult.GetResult(ProfileStacksOption) is { Implicit: false })
                 {
-                    return Fail("--profile-duration-sec, --profile-max-size-mib and --profile-mode require --profile.", json);
+                    return Fail("--profile-duration-sec, --profile-max-size-mib, --profile-mode and --profile-stacks require --profile.", json);
                 }
                 return await InvokeCoreAsync(parseResult, cancellationToken);
             }
@@ -74,10 +80,20 @@ internal partial class RunCommand
             {
                 return Fail("The performance capture service is unavailable.", json);
             }
+            string mode;
+            PerfRecordingOptions options;
             try
             {
-                profileRun = new(perfCaptureService, directory, duration, size, parseResult.GetValue(ProfileModeOption)!,
-                    parseResult.GetValue(DebugOutputOption));
+                (mode, options) = PerfCommand.RecordingOptions(parseResult, ProfileModeOption, ProfileStacksOption);
+            }
+            catch (ArgumentException ex)
+            {
+                return Fail(ex.Message, json);
+            }
+            try
+            {
+                profileRun = new(perfCaptureService, directory, duration, size, mode,
+                    parseResult.GetValue(DebugOutputOption), options);
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {
@@ -172,7 +188,7 @@ internal sealed record RunProfileResult(string? CaptureId, string Directory, str
     string[]? Warnings = null);
 
 internal sealed class PerfRunCapture(PerfCaptureService service, string directory, int duration, int size, string mode,
-    bool debugger)
+    bool debugger, PerfRecordingOptions? options = null)
 {
     private PerfControlRegistration? registration;
     private PerfCaptureDocument? capture;
@@ -192,9 +208,9 @@ internal sealed class PerfRunCapture(PerfCaptureService service, string director
         if (Elevated && scope.IsEmpty)
         {
             throw new InvalidOperationException(
-                "Cannot identify the app for elevated performance recording. Use --profile-mode attach to record after launch.");
+                "Cannot identify the app for elevated performance recording. To record after launch, use --profile-mode attach and leave out options that need an elevated recording.");
         }
-        registration = await service.PrepareAsync(Directory, duration, size, mode, token);
+        registration = await service.PrepareAsync(Directory, duration, size, mode, token, options);
         if (Elevated)
         {
             capture = await PerfCaptureService.ArmAsync(registration, scope, token, Winapp());

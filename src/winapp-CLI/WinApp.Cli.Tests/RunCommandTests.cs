@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
 // Licensed under the MIT License.
 
+extern alias winappcli;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Spectre.Console;
@@ -12,12 +14,15 @@ using WinApp.Cli.Commands;
 using WinApp.Cli.ExecutionTargets.Orchestration;
 using WinApp.Cli.Helpers;
 using WinApp.Cli.Services;
+using WinApp.Cli.Services.Performance;
 
 namespace WinApp.Cli.Tests;
 
 [TestClass]
 public class RunCommandTests : BaseCommandTests
 {
+    private readonly PerfEtwTests.FakeEtwApi _fakeEtw = new() { StartedHandle = 123 };
+    private Task<int>? _elevatedRecorder;
     private FakeMsixService _fakeMsixService = null!;
     private FakeAppLauncherService _fakeAppLauncherService = null!;
     private FakeDebugOutputService _fakeDebugOutputService = null!;
@@ -68,6 +73,10 @@ public class RunCommandTests : BaseCommandTests
             .AddSingleton<IAppLauncherService>(_fakeAppLauncherService)
             .AddSingleton<IDebugOutputService>(_fakeDebugOutputService)
             .AddSingleton<IPackageRegistrationService>(_fakePackageRegistrationService)
+            .AddSingleton(provider => new PerfCaptureService(provider.GetRequiredService<IWinappDirectoryService>(), _fakeAppLauncherService)
+            {
+                StartElevatedWorker = (_, arguments) => _elevatedRecorder = PerfRecorderTests.RunWorker(arguments, _fakeEtw),
+            })
             .AddSingleton<INugetService, FakeNugetService>();
     }
 
@@ -477,6 +486,23 @@ public class RunCommandTests : BaseCommandTests
         Assert.IsFalse(Directory.Exists(output));
         Assert.IsEmpty(_fakeAppLauncherService.LaunchCalls);
         Assert.IsEmpty(_fakeAppLauncherService.LaunchExecutableCalls);
+    }
+
+    [TestMethod]
+    public async Task RunCommand_ProfileStacksThatWindowsRefuses_FailsBeforeLaunch()
+    {
+        await CreateTestManifestAsync();
+        _fakeEtw.StartResult = winappcli::Windows.Win32.Foundation.WIN32_ERROR.ERROR_NO_SYSTEM_RESOURCES;
+        var output = Path.Join(_tempDirectory.FullName, "capture");
+
+        var exitCode = await ParseAndInvokeWithCaptureAsync(GetRequiredService<RunCommand>(),
+            [_tempDirectory.FullName, "--profile", output, "--profile-stacks", "all", "--detach", "--json"]);
+        await _elevatedRecorder!.WaitAsync(TimeSpan.FromSeconds(35), TestContext.CancellationToken);
+
+        Assert.AreEqual(1, exitCode);
+        Assert.Contains("too many are already running", ParseJsonOutput().GetProperty("Error").GetString()!);
+        Assert.AreEqual(1, _fakeEtw.AllowSamplingCalls);
+        Assert.IsEmpty(_fakeAppLauncherService.LaunchCalls);
     }
 
     [TestMethod]

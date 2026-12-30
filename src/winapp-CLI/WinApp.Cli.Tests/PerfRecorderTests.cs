@@ -4,6 +4,8 @@
 extern alias winappcli;
 
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using WinApp.Cli.Commands;
@@ -13,6 +15,7 @@ using EventDataDescriptor = winappcli::Windows.Win32.System.Diagnostics.Etw.EVEN
 using EventDescriptor = winappcli::Windows.Win32.System.Diagnostics.Etw.EVENT_DESCRIPTOR;
 using FakeEtwApi = WinApp.Cli.Tests.PerfEtwTests.FakeEtwApi;
 using Native = winappcli::Windows.Win32.PInvoke;
+using NativeError = winappcli::Windows.Win32.Foundation.WIN32_ERROR;
 using RegistrationHandle = winappcli::Windows.Win32.System.Diagnostics.Etw.REGHANDLE;
 
 namespace WinApp.Cli.Tests;
@@ -40,16 +43,43 @@ public sealed class PerfRecorderTests
         Assert.AreEqual(Environment.ProcessId, capture.Launcher!.Pid);
         Assert.IsNull(capture.Providers.Single(p => p.Id == PerfProviders.Diagnostics).EventIds);
         Assert.IsTrue(capture.ProviderStates.All(state => state.State == "enabled"));
-        AssertScope(ShellExecute, ProcessFilter);
-        AssertScope(AppLifeCycle, ExecutableFilter);
-        AssertScope(PerfProviders.XamlProfiler, ExecutableFilter);
-        AssertScope(WindowShown);
-        AssertScope(PerfProviders.Win32k);
+        Assert.AreSequenceEqual([ProcessFilter], recorder.Filters(ShellExecute));
+        Assert.AreSequenceEqual([ExecutableFilter], recorder.Filters(AppLifeCycle));
+        Assert.AreSequenceEqual([ExecutableFilter], recorder.Filters(PerfProviders.XamlProfiler));
+        Assert.IsEmpty(recorder.Filters(WindowShown));
+        Assert.IsEmpty(recorder.Filters(PerfProviders.Win32k));
+    }
 
-        void AssertScope(Guid provider, params uint[] filters)
+    [TestMethod]
+    public async Task ElevatedRecordingOfARunningAppFollowsItsProcess()
+    {
+        await using var recorder = new Recorder(PerfProfileModes.Elevated, options: new(PerfStackModes.All));
+        var capture = await recorder.AttachAsync();
+
+        Assert.AreEqual("recording", capture.State);
+        Assert.AreEqual(PerfStackModes.All, capture.Stacks);
+        Assert.AreSequenceEqual([ProcessFilter], recorder.Filters(PerfProviders.XamlProfiler));
+        Assert.AreSequenceEqual([ProcessFilter], recorder.Filters(AppLifeCycle));
+        Assert.IsEmpty(recorder.Filters(WindowShown));
+        Assert.IsNull(capture.Launcher);
+        Assert.IsFalse(capture.Providers.Any(p => p.Id == ShellExecute), "The recording doesn't know who started the app.");
+    }
+
+    [TestMethod]
+    public async Task FunctionsAreRecordedWithTheirNames()
+    {
+        await using var recorder = new Recorder(PerfProfileModes.Elevated, options: new(PerfStackModes.All));
+        var capture = await recorder.StartAsync();
+
+        Assert.AreEqual(PerfStackModes.All, capture.Stacks);
+        Assert.AreEqual(1, recorder.Api.StartCalls);
+        Assert.AreEqual(1, recorder.Api.AllowSamplingCalls);
+        Assert.AreNotEqual(0u, recorder.Api.StartedKernelEvents);
+        Assert.HasCount(1, recorder.Api.StackEvents);
+        // Below level 5, .NET leaves the names out of most of its function events.
+        foreach (var names in new[] { PerfProviders.Clr, PerfProviders.ClrRundown })
         {
-            Assert.IsTrue(capture.Providers.Any(p => p.Id == provider));
-            Assert.AreSequenceEqual(filters, recorder.Api.EnabledFilterTypes[recorder.Api.EnabledProviders.IndexOf(provider)]);
+            Assert.AreEqual((byte)5, capture.Providers.Single(p => p.Id == names).Level);
         }
     }
 
@@ -67,6 +97,74 @@ public sealed class PerfRecorderTests
 
         Assert.AreEqual(0, recorder.Api.StartCalls);
         Assert.AreEqual("failed", PerfCaptureDocument.Load(recorder.Output).State);
+    }
+
+    [TestMethod]
+    [DataRow(PerfProfileModes.Attach)]
+    [DataRow(PerfProfileModes.Elevated)]
+    public async Task FunctionsAreOnlyRecordedOnRequest(string mode)
+    {
+        await using var recorder = new Recorder(mode);
+        var capture = await recorder.StartAsync();
+
+        Assert.IsNull(capture.Stacks);
+        Assert.AreEqual(0, recorder.Api.AllowSamplingCalls);
+        Assert.AreEqual(0u, recorder.Api.StartedKernelEvents);
+        Assert.IsEmpty(recorder.Api.StackEvents);
+        Assert.IsFalse(capture.Providers.Any(p => p.Id == PerfProviders.ClrRundown));
+    }
+
+    [TestMethod]
+    [DataRow("right", "Profile system performance", 0, 0)]
+    [DataRow("session", "too many are already running", 1, 0)]
+    [DataRow("stacks", "TraceSetInformation", 1, 1)]
+    public async Task RefusedRecordingOfFunctionsSaysWhyAndLeavesNoSession(string refused, string message, int starts, int stops)
+    {
+        await using var recorder = new Recorder(PerfProfileModes.Elevated, options: new(PerfStackModes.All));
+        recorder.Api.AllowSamplingResult = refused == "right" ? NativeError.ERROR_NOT_ALL_ASSIGNED : 0;
+        recorder.Api.StartResult = refused == "session" ? NativeError.ERROR_NO_SYSTEM_RESOURCES : 0;
+        recorder.Api.RecordStacksResult = refused == "stacks" ? NativeError.ERROR_ACCESS_DENIED : 0;
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(recorder.StartAsync);
+        await recorder.CompleteAsync();
+
+        Assert.Contains(message, error.Message);
+        Assert.AreEqual(starts, recorder.Api.StartCalls);
+        Assert.AreEqual(stops, recorder.Api.StopCalls);
+        var capture = PerfCaptureDocument.Load(recorder.Output);
+        Assert.AreEqual("failed", capture.State);
+        Assert.IsNull(capture.ReadyQpc);
+        Assert.IsNull(capture.Stacks);
+    }
+
+    [TestMethod]
+    [DataRow(PerfProfileModes.Attach, PerfStackModes.All, 30)]
+    [DataRow(PerfProfileModes.Elevated, "other", 30)]
+    [DataRow(PerfProfileModes.Elevated, PerfStackModes.All, 601)]
+    public async Task OptionsThatDoNotFitTheModeAreRejected(string mode, string stacks, int bindTimeoutSec)
+    {
+        var options = new PerfRecordingOptions(stacks, bindTimeoutSec);
+        await using var recorder = new Recorder(mode, options: options);
+        await Assert.ThrowsAsync<ArgumentException>(recorder.PrepareAsync);
+        Assert.IsFalse(Directory.Exists(recorder.Output));
+
+        // The recorder that runs as administrator gets the options from a file, so it checks them again.
+        var file = recorder.Output + ".json";
+        File.WriteAllText(file, JsonSerializer.Serialize(new(Guid.NewGuid().ToString("N"), recorder.Output, new string('a', 64),
+            Guid.NewGuid(), 30, 128, Mode: mode, Options: options), PerfJsonContext.Default.PerfControlRegistration));
+        Assert.Throws<InvalidDataException>(() => PerfCaptureService.ReadRegistration(file));
+    }
+
+    [TestMethod]
+    public async Task RecorderWaitsForTheAppAsLongAsAsked()
+    {
+        await using var recorder = new Recorder(PerfProfileModes.Attach, options: new(BindTimeoutSec: 1));
+        await recorder.PrepareAsync();
+        var waited = Stopwatch.StartNew();
+        await recorder.CompleteAsync();
+
+        Assert.IsLessThan(20, waited.Elapsed.TotalSeconds);
+        Assert.AreEqual("binding-timeout", PerfCaptureDocument.Load(recorder.Output).StopReason);
     }
 
     [TestMethod]
@@ -204,12 +302,14 @@ public sealed class PerfRecorderTests
     }
 
     [TestMethod]
-    public async Task RecordingEndsShortlyBeforeTheSizeLimit()
+    [DataRow(PerfProfileModes.Attach, PerfStackModes.None)]
+    [DataRow(PerfProfileModes.Elevated, PerfStackModes.All)]
+    public async Task RecordingEndsShortlyBeforeTheSizeLimit(string mode, string stacks)
     {
-        await using var recorder = new Recorder(PerfProfileModes.Attach, maxSizeMiB: 1);
-        await recorder.StartAsync();
-        var limit = PerfCaptureWorker.SizeLimit(1, PerfProfileModes.Attach);
-        Assert.IsLessThan(1024L * 1024, limit);
+        await using var recorder = new Recorder(mode, options: new(stacks));
+        var capture = await recorder.StartAsync();
+        var limit = PerfCaptureWorker.SizeLimit(capture.MaxSizeMiB, mode, stacks);
+        Assert.IsLessThan(capture.MaxSizeMiB * 1024L * 1024, limit);
         using (var trace = File.Create(Path.Join(recorder.Output, "trace.etl")))
         {
             trace.SetLength(limit - 1);
@@ -219,7 +319,7 @@ public sealed class PerfRecorderTests
         }
         await recorder.CompleteAsync();
 
-        var capture = PerfCaptureDocument.Load(recorder.Output);
+        capture = PerfCaptureDocument.Load(recorder.Output);
         Assert.AreEqual("size-limit", capture.StopReason);
         Assert.AreEqual("failed", capture.State);
         Assert.AreSequenceEqual(["trace.etl"], capture.TraceFiles);
@@ -292,28 +392,86 @@ public sealed class PerfRecorderTests
         try
         {
             var capture = RecordTestEvents(root, addedIds: true);
-            capture.Providers = PerfProviders.Elevated([]);
+            capture.Providers = PerfProviders.Elevated([], functions: true);
             capture.Save();
+            var garbageCollections = PerfProviders.Analyzed.Single(p => p.Id == PerfProviders.Clr).EventIds!;
             var all = 0;
-            var added = 0;
+            var addedElements = 0;
+            var addedClr = 0;
             foreach (var file in capture.TraceFiles)
             {
                 PerfEtwReader.Read(Path.Join(root.FullName, file), Environment.ProcessId,
                     PerfProviders.Analyzed.Select(p => p.Id), raw =>
                     {
                         all++;
-                        added += raw.Provider == PerfProviders.Diagnostics && raw.EventId == AddedDiagnosticsEvent ? 1 : 0;
+                        addedElements += raw.Provider == PerfProviders.Diagnostics && raw.EventId == AddedDiagnosticsEvent ? 1 : 0;
+                        addedClr += raw.Provider == PerfProviders.Clr && !garbageCollections.Contains(raw.EventId) ? 1 : 0;
                     });
             }
 
             var manifest = Analyze(root.FullName).Manifest;
 
-            Assert.AreEqual(3, added);
-            Assert.AreEqual(all - added, manifest.TargetRecords);
+            Assert.AreEqual(3, addedElements);
+            Assert.IsGreaterThan(0, addedClr);
+            Assert.AreEqual(all - addedElements - addedClr, manifest.TargetRecords);
         }
         finally
         {
             root.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void WindowsRecordsDllLoadsNextToTheAppsEvents()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+        {
+            Assert.Inconclusive("Recording DLL loads needs an administrator.");
+        }
+        const string LoadedFile = "loaded-while-recording.dll";
+        var imageLoad = new Guid("2cb15d1d-5fc1-11d2-abe1-00a0c911f518");
+        var root = Directory.CreateTempSubdirectory("WinApp-Perf-Functions-");
+        try
+        {
+            var trace = Path.Join(root.FullName, "trace.etl");
+            var library = Path.Join(root.FullName, LoadedFile);
+            File.Copy(Path.Join(Environment.SystemDirectory, "cabinet.dll"), library);
+            using (var xaml = new EventWriter(PerfProviders.Xaml))
+            using (var session = StartSession(trace))
+            {
+                session.Enable(PerfProviders.Xaml, ulong.MaxValue);
+                xaml.Write(1, 1, "ms-appx:///MainPage.xaml");
+                NativeLibrary.Free(NativeLibrary.Load(library));
+                session.Stop();
+            }
+
+            var appEvents = 0;
+            var loads = 0;
+            PerfEtwReader.Read(trace, Environment.ProcessId, [PerfProviders.Xaml, imageLoad], raw =>
+            {
+                appEvents += raw.Provider == PerfProviders.Xaml ? 1 : 0;
+                loads += raw is { Opcode: 10 } && Encoding.Unicode.GetString(raw.Payload).Contains(LoadedFile, StringComparison.Ordinal) ? 1 : 0;
+            });
+            Assert.AreEqual(1, appEvents);
+            Assert.AreEqual(1, loads);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+
+        static PrivateEtwSession StartSession(string path)
+        {
+            try
+            {
+                return new("WinApp-Perf-" + Guid.NewGuid().ToString("N"), Guid.NewGuid(), new(ProcessId: Environment.ProcessId),
+                    path, 64, elevated: true, kernelEvents: PerfKernelEvents.Functions);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new AssertInconclusiveException(ex.Message);
+            }
         }
     }
 
@@ -465,24 +623,31 @@ public sealed class PerfRecorderTests
         public void Dispose() => _ = Native.EventUnregister(registration);
     }
 
-    /// <summary>A recording of this test process, or of <paramref name="app"/>, as <c>winapp run --profile</c> makes it.</summary>
+    /// <summary>Runs the recorder that <paramref name="arguments"/> describe in this process, with a fake ETW.</summary>
+    internal static Task<int> RunWorker(string arguments, FakeEtwApi api) => PerfCaptureWorker.RunAsync(
+        [.. WindowsCommandLine.SplitArguments(arguments).SkipWhile(argument => argument != PerfCaptureWorker.InternalVerb)], api);
+
+    /// <summary>A recording of this test process, or of <paramref name="app"/>.</summary>
     private sealed class Recorder : IAsyncDisposable
     {
         private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("WinApp-Perf-Recorder-");
         private readonly PerfCaptureService service;
         private readonly PerfRunCapture run;
         private readonly int target;
+        private readonly Func<Task<PerfControlRegistration>> prepare;
+        private string? attachedId;
         private Task<int>? worker;
 
-        public Recorder(string mode, Process? app = null, int maxSizeMiB = 128)
+        public Recorder(string mode, Process? app = null, PerfRecordingOptions? options = null)
         {
+            const int maxSizeMiB = 128;
             target = app?.Id ?? Environment.ProcessId;
             Api = new() { StartedHandle = 123, TargetPid = target };
             Output = Path.Join(root.FullName, "capture");
             var launcher = new FakeAppLauncherService();
             launcher.LaunchOverride = () =>
             {
-                StartWorker(launcher.LaunchExecutableCalls[^1].Arguments!);
+                worker = RunWorker(launcher.LaunchExecutableCalls[^1].Arguments!, Api);
                 return new FakeLaunchedProcess(1, 0);
             };
             service = new(new FakeWinappDirectoryService(root), launcher)
@@ -490,20 +655,43 @@ public sealed class PerfRecorderTests
                 StartElevatedWorker = (_, arguments) =>
                 {
                     WhileAskingForApproval?.Invoke(root.FullName);
-                    StartWorker(arguments);
-                    if (worker!.IsCompleted)
+                    worker = RunWorker(arguments, Api);
+                    if (worker.IsCompleted)
                     {
                         throw new InvalidOperationException("The recorder has already ended.");
                     }
                 },
             };
-            run = new(service, Output, 30, maxSizeMiB, mode, false);
+            run = new(service, Output, 30, maxSizeMiB, mode, false, options);
+            prepare = () => service.PrepareAsync(Output, 30, maxSizeMiB, mode, CancellationToken.None, options);
         }
 
         public FakeEtwApi Api { get; }
         public string Output { get; }
         public Action<string>? WhileAskingForApproval { get; set; }
 
+        /// <summary>The types of the filters that a source was turned on with.</summary>
+        public uint[] Filters(Guid provider) => [.. Api.EnabledFilterTypes[Api.EnabledProviders.IndexOf(provider)]];
+
+        /// <summary>Starts the recorder, which then waits for the app.</summary>
+        public async Task<PerfControlRegistration> PrepareAsync()
+        {
+            var registration = await prepare();
+            attachedId = registration.Id;
+            return registration;
+        }
+
+        /// <summary>Records as <c>winapp perf start --app</c> does.</summary>
+        public async Task<PerfCaptureDocument> AttachAsync()
+        {
+            var registration = await PrepareAsync();
+            using var process = Process.GetProcessById(target);
+            await PerfCaptureService.BindAsync(registration, PerfProcessIdentity.Read(process), "attached; startup not recorded",
+                false, CancellationToken.None);
+            return PerfCaptureDocument.Load(Output);
+        }
+
+        /// <summary>Records as <c>winapp run --profile</c> does.</summary>
         public async Task<PerfCaptureDocument> StartAsync()
         {
             await run.PrepareAsync(new(ExecutableName: "app.exe"), CancellationToken.None);
@@ -513,7 +701,7 @@ public sealed class PerfRecorderTests
         }
 
         public Task<PerfCaptureDocument> ControlAsync(string operation) =>
-            service.ControlAsync(run.CaptureId!, operation, null, CancellationToken.None);
+            service.ControlAsync(run.CaptureId ?? attachedId!, operation, null, CancellationToken.None);
 
         /// <summary>Waits until the worker has closed the capture.</summary>
         public Task<int> CompleteAsync() => worker!.WaitAsync(TimeSpan.FromSeconds(35));
@@ -529,8 +717,5 @@ public sealed class PerfRecorderTests
             }
             root.Delete(recursive: true);
         }
-
-        private void StartWorker(string arguments) => worker = PerfCaptureWorker.RunAsync(
-            [.. WindowsCommandLine.SplitArguments(arguments).SkipWhile(argument => argument != PerfCaptureWorker.InternalVerb)], Api);
     }
 }

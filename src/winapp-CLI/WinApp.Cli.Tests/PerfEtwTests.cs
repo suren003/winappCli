@@ -317,6 +317,12 @@ public sealed class PerfEtwTests
         public uint StartedFilterCount { get; private set; }
         public List<uint[]> EnabledFilterTypes { get; } = [];
         public string? EnabledScopeName { get; private set; }
+        public NativeError StartResult { get; set; }
+        public uint StartedKernelEvents { get; private set; }
+        public NativeError AllowSamplingResult { get; set; }
+        public int AllowSamplingCalls { get; private set; }
+        public NativeError RecordStacksResult { get; set; }
+        public List<(Guid Source, byte Type)> StackEvents { get; } = [];
 
         public NativeError Start(ulong* handle, char* name, Etw.EVENT_TRACE_PROPERTIES* properties)
         {
@@ -324,8 +330,9 @@ public sealed class PerfEtwTests
             var v2 = (Etw.EVENT_TRACE_PROPERTIES_V2*)properties;
             StartedLogFileMode = v2->LogFileMode;
             StartedFilterCount = v2->FilterDescCount;
+            StartedKernelEvents = (uint)v2->EnableFlags;
             *handle = StartedHandle;
-            return NativeError.ERROR_SUCCESS;
+            return StartResult;
         }
 
         public NativeError Enable(ulong handle, Guid* provider, byte level, ulong keywords,
@@ -371,6 +378,21 @@ public sealed class PerfEtwTests
         {
             FlushCalls++;
             return NativeError.ERROR_SUCCESS;
+        }
+
+        public NativeError AllowSampling()
+        {
+            AllowSamplingCalls++;
+            return AllowSamplingResult;
+        }
+
+        public NativeError RecordStacks(ulong handle, ReadOnlySpan<Etw.CLASSIC_EVENT_ID> events)
+        {
+            foreach (var recorded in events)
+            {
+                StackEvents.Add((recorded.EventGuid, recorded.Type));
+            }
+            return RecordStacksResult;
         }
     }
 

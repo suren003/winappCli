@@ -16,7 +16,7 @@ internal sealed partial class PerfCommand : Command, IShortDescription
     public string ShortDescription => "Record WinUI timings, GC context, and process counters";
 
     public PerfCommand(PerfCaptureService service, ProfilerQuery profiler, IUiTargetResolver targetResolver, IAnsiConsole console)
-        : base("perf", "Record PID-scoped WinUI 3 ETW, app-side composition activity, and process resource counters without elevation, then query compact offline performance evidence. The recorded trace.etl holds texts from the app, including what is typed into text boxes; elapsed timings are not CPU/GPU measurements or display latency.")
+        : base("perf", "Record a WinUI 3 app's ETW events, app-side composition activity, and process resource counters, then query compact offline performance evidence. Recording a running app needs no elevation; recording functions (--stacks all) does. The recorded trace.etl holds texts from the app, including what is typed into text boxes; elapsed timings are not CPU/GPU measurements or display latency.")
     {
         Options.Add(WinAppRootCommand.JsonOption);
         SetAction(parse =>
@@ -25,27 +25,7 @@ internal sealed partial class PerfCommand : Command, IShortDescription
                 "Choose a perf operation: start, status, mark, stop, or analyze.");
             return 1;
         });
-        var start = new Command("start", "Start a bounded private ETW worker and return after provider/control readiness.");
-        var app = new Option<string>("--app", "-a") { Description = "Target WinUI 3 app (process name, window title, or PID).", Required = true };
-        var output = new Option<string>("--output") { Description = "Empty capture directory to create.", Required = true };
-        var duration = new Option<int>("--duration-sec") { Description = "Capture duration: 1-300 seconds.", DefaultValueFactory = _ => 30 };
-        var size = new Option<int>("--max-size-mib") { Description = "Maximum raw ETL size: 1-1024 MiB.", DefaultValueFactory = _ => 512 };
-        start.Options.Add(app);
-        start.Options.Add(output);
-        start.Options.Add(duration);
-        start.Options.Add(size);
-        Configure(start);
-        start.SetAction(async (parse, token) => await ExecuteAsync(parse, async () =>
-        {
-            var resolved = await targetResolver.ResolveProcessAsync(parse.GetRequiredValue(app), token);
-            using var target = Process.GetProcessById(resolved.ProcessId);
-            var identity = PerfProcessIdentity.Read(target);
-            var registration = await service.PrepareAsync(parse.GetRequiredValue(output), parse.GetValue(duration), parse.GetValue(size), PerfProfileModes.Attach, token);
-            var capture = await PerfCaptureService.BindAsync(registration, identity, "attached; startup not recorded", false, token);
-            PrintCapture(capture, parse.GetValue(WinAppRootCommand.JsonOption), console, "start");
-            return 0;
-        }));
-        Subcommands.Add(start);
+        Subcommands.Add(CreateStart(service, targetResolver, console));
 
         foreach (var operation in new[] { "status", "mark", "stop" })
         {

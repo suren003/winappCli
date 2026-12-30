@@ -737,7 +737,8 @@ winapp manifest update-assets mylogo.png --verbose
 ### run
 
 To record native WinUI performance while launching, add `--profile <empty-directory>`.
-Add `--profile-mode elevated` to record startup (one UAC prompt for the recorder).
+Add `--profile-mode elevated` to record startup (one UAC prompt for the recorder), or
+`--profile-stacks all` to also record which functions run, DLL loads, and hard page faults.
 See the [performance guide](guides/winui-performance.md) for duration/size options,
 startup coverage, detached capture, and offline analysis.
 
@@ -2425,7 +2426,9 @@ activity on the primary UI thread, the hottest parsed XAML resources, and a
 detailed operation ranking. Process resources are summarized alongside timings;
 use `--view resources` for their timeline. Use `--view calls --family composition`
 for app-side commit and surface-update timings. Use marker or millisecond bounds for before/after
-comparisons. See the [performance guide](guides/winui-performance.md) for the
+comparisons. `perf start` needs no administrator rights. With `--stacks all` it also
+records which functions run, DLL loads, and hard page faults, and Windows shows one UAC
+prompt. See the [performance guide](guides/winui-performance.md) for the
 complete start/mark/stop/query workflow and interpretation limits.
 
 Use `--view launch` to find the slowest step of a launch, `--view explain` to see where

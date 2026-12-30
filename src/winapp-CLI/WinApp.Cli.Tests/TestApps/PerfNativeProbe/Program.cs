@@ -227,6 +227,20 @@ internal sealed unsafe class LoggingEtwApi(string? path) : IPrivateEtwApi
         Log($"Flush: {(uint)result}");
         return result;
     }
+
+    public NativeError AllowSampling()
+    {
+        var result = NativePrivateEtwApi.Instance.AllowSampling();
+        Log($"AllowSampling: {(uint)result}");
+        return result;
+    }
+
+    public NativeError RecordStacks(ulong handle, ReadOnlySpan<Etw.CLASSIC_EVENT_ID> events)
+    {
+        var result = NativePrivateEtwApi.Instance.RecordStacks(handle, events);
+        Log($"RecordStacks: {(uint)result}");
+        return result;
+    }
 }
 
 internal sealed record ProbeReport(int Events, int TraceLoggingDecoded, int DecodeErrors,

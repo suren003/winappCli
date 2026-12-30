@@ -10,6 +10,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using Windows.Win32.System.Diagnostics.Etw;
 using WinApp.Cli.Helpers;
 
 namespace WinApp.Cli.Services.Performance;
@@ -18,6 +19,7 @@ internal sealed class PerfCaptureWorker : IDisposable
 {
     public const string InternalVerb = "__perf-worker";
     private readonly PerfCaptureDocument capture;
+    private readonly PerfRecordingOptions options;
     private PerfControlRegistration registration;
     private readonly string registrationPath;
     private readonly IPrivateEtwApi? etwApi;
@@ -39,6 +41,7 @@ internal sealed class PerfCaptureWorker : IDisposable
         IPerfWindowSnapshotSource? windowSource)
     {
         this.registration = registration;
+        options = registration.Options ?? new();
         this.registrationPath = registrationPath;
         this.etwApi = etwApi;
         capture = PerfCaptureDocument.Load(registration.Directory);
@@ -59,7 +62,7 @@ internal sealed class PerfCaptureWorker : IDisposable
             capture.WindowEvidence);
         this.registration = registration with { Worker = capture.Worker };
         SaveRegistration();
-        deadline = Stopwatch.GetTimestamp() + 30 * Stopwatch.Frequency;
+        deadline = Stopwatch.GetTimestamp() + options.BindTimeoutSec * Stopwatch.Frequency;
     }
 
     public static async Task<int> RunAsync(
@@ -98,12 +101,13 @@ internal sealed class PerfCaptureWorker : IDisposable
     {
         try
         {
-            if (capture.Mode == PerfProfileModes.Elevated)
-            {
-                StopStaleElevatedSessions();
-            }
             using var pipe = CreatePipe(capture.Id);
             capture.Save();
+            if (capture.Mode == PerfProfileModes.Elevated)
+            {
+                // Windows can take long to answer on a busy PC, and the controller is already waiting.
+                await Task.WhenAny(Task.Run(StopStaleElevatedSessions), Task.Delay(TimeSpan.FromSeconds(3)));
+            }
             using var lifetime = new CancellationTokenSource();
             var connection = pipe.WaitForConnectionAsync(lifetime.Token);
             while (!capture.Finalized)
@@ -214,12 +218,9 @@ internal sealed class PerfCaptureWorker : IDisposable
                 capture.Save();
                 return new(capture);
             case "bind":
-                var armed = capture.Mode == PerfProfileModes.Elevated;
-                if (capture.Target is not null || request.Target is null || armed != (session is not null))
+                if (capture.Target is not null || request.Target is null)
                 {
-                    throw new InvalidOperationException(armed
-                        ? "An elevated capture must start recording before it binds to exactly one target process."
-                        : "A capture can bind to exactly one target process.");
+                    throw new InvalidOperationException("A capture can bind to exactly one target process.");
                 }
                 target = request.Target.Open();
                 capture.Target = request.Target;
@@ -228,9 +229,12 @@ internal sealed class PerfCaptureWorker : IDisposable
                 capture.Launcher = request.Launcher;
                 capture.StartupCoverage = request.StartupCoverage ?? capture.StartupCoverage;
                 capture.DebuggerAttached = request.DebuggerAttached;
-                if (!armed)
+                if (session is null)
                 {
-                    AllowAppContainerTrace(ProcessTrust.AppContainerSid(target), capture.Directory);
+                    if (capture.Mode == PerfProfileModes.Attach)
+                    {
+                        AllowAppContainerTrace(ProcessTrust.AppContainerSid(target), capture.Directory);
+                    }
                     BeginRecording(new(ProcessId: target.Id), target);
                 }
                 capture.ProcessResources = new();
@@ -399,6 +403,7 @@ internal sealed class PerfCaptureWorker : IDisposable
 
     private void BeginRecording(PerfEtwScope scope, Process? process, PerfProcessIdentity? launcher = null)
     {
+        var functions = options.Stacks == PerfStackModes.All;
         if (capture.Mode == PerfProfileModes.Elevated)
         {
             var path = Path.Join(capture.Directory, PerfLaunchSteps.FileName);
@@ -407,10 +412,11 @@ internal sealed class PerfCaptureWorker : IDisposable
             {
                 throw new InvalidOperationException($"'{path}' was changed after winapp wrote it, so nothing was recorded.");
             }
-            capture.Providers = [.. PerfProviders.Elevated(launchSteps == "" ? [] : PerfLaunchSteps.Parse(launchSteps, path))
+            capture.Providers = [.. PerfProviders.Elevated(launchSteps == "" ? [] : PerfLaunchSteps.Parse(launchSteps, path), functions)
                 .Where(p => launcher is not null || p.Scope != PerfProviderScope.Launcher)];
         }
-        var activeSession = StartSession(scope, process);
+        var activeSession = StartSession(scope, process, functions ? PerfKernelEvents.Functions : default);
+        capture.Stacks = functions ? options.Stacks : null;
         foreach (var provider in capture.Providers)
         {
             capture.ProviderStates.Add(EnableProvider(activeSession, provider, launcher));
@@ -455,14 +461,14 @@ internal sealed class PerfCaptureWorker : IDisposable
         }
     }
 
-    private PrivateEtwSession StartSession(PerfEtwScope scope, Process? process)
+    private PrivateEtwSession StartSession(PerfEtwScope scope, Process? process, EVENT_TRACE_FLAG kernelEvents)
     {
         var until = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
         while (true)
         {
             session = new(capture.SessionName, capture.SessionId, scope,
                 Path.Join(capture.Directory, "trace.etl"), capture.MaxSizeMiB, etwApi,
-                elevated: capture.Mode == PerfProfileModes.Elevated);
+                elevated: capture.Mode == PerfProfileModes.Elevated, kernelEvents);
             if (session.CanEnable)
             {
                 return session;
@@ -541,14 +547,16 @@ internal sealed class PerfCaptureWorker : IDisposable
 
     /// <summary>
     /// The trace size at which a recording ends. Windows drops what doesn't fit into the maximum size, so this leaves
-    /// room for the events that are still in memory: about two buffers per processor, and what arrives between two checks.
+    /// room for the events that are still in memory: about two buffers per processor, and what arrives between two
+    /// checks. At the end of a recording of functions, Windows also lists all running programs, threads, and DLLs.
     /// </summary>
-    internal static long SizeLimit(int maxSizeMiB, string mode)
+    internal static long SizeLimit(int maxSizeMiB, string mode, string? stacks)
     {
         const long MiB = 1024 * 1024;
         var buffers = mode == PerfProfileModes.Elevated
             ? 2L * Environment.ProcessorCount * PrivateEtwSession.SystemBufferKiB * 1024 : 0;
-        return maxSizeMiB * MiB - Math.Min(maxSizeMiB * MiB / 4, buffers + 4 * MiB);
+        var lists = stacks == PerfStackModes.All ? 16 * MiB : 0;
+        return maxSizeMiB * MiB - Math.Min(maxSizeMiB * MiB / 2, buffers + lists + 4 * MiB);
     }
 
     /// <summary>Ends the recording when it's time to, and completes the capture when its trace is closed.</summary>
@@ -566,7 +574,7 @@ internal sealed class PerfCaptureWorker : IDisposable
                 BeginStop(session is null ? "binding-timeout" : "duration");
             }
             else if (session is not null && Directory.EnumerateFiles(capture.Directory, "trace.etl*")
-                .Sum(p => new FileInfo(p).Length) >= SizeLimit(capture.MaxSizeMiB, capture.Mode))
+                .Sum(p => new FileInfo(p).Length) >= SizeLimit(capture.MaxSizeMiB, capture.Mode, capture.Stacks))
             {
                 BeginStop("size-limit");
             }
