@@ -23,11 +23,11 @@ internal static class ObjectsView
         {
             throw new ArgumentException("Give --id or --element alone to get the events of one object.");
         }
-        if (options.Id is { } id && !(id.StartsWith('o') && long.TryParse(id[1..], NumberStyles.None, CultureInfo.InvariantCulture, out _)))
+        if (options.Id is { } id && !ProfilerIds.Is(id, 'o'))
         {
             throw new ArgumentException("--id must name an object, such as o17. List them with --view objects.");
         }
-        if (options.Element is { } address && ParseAddress(address) is null)
+        if (options.Element is { } address && ProfilerIds.ParseAddress(address) is null)
         {
             throw new ArgumentException("--element for --view objects must be an address, such as 0x22E82A10B40.");
         }
@@ -58,7 +58,7 @@ internal static class ObjectsView
     {
         string[] which = options.Id is { } id
             ? ["--object", id[1..]]
-            : ["--address", ParseAddress(options.Element!)!.Value.ToString(CultureInfo.InvariantCulture)];
+            : ["--address", ProfilerIds.ParseAddress(options.Element!)!.Value.ToString(CultureInfo.InvariantCulture)];
         var answers = await session.AskAsync("timeline",
             [.. which, "--offset", options.Offset.ToString(CultureInfo.InvariantCulture), "--count", options.Limit.ToString(CultureInfo.InvariantCulture)],
             ProfilerAnswersContext.Default.ListTimelineAnswer, null, token);
@@ -85,15 +85,8 @@ internal static class ObjectsView
     }
 
     private static ObjectRow Row(ProfilerSession session, ObjectAnswer item) => new(Id(item.ObjectId), item.Kind.ToLowerInvariant(), item.Type,
-        item.Name, string.Create(CultureInfo.InvariantCulture, $"0x{item.Address:X}"), item.Events, session.ToCapture(item.FirstMilliseconds),
+        item.Name, ProfilerIds.Address(item.Address), item.Events, session.ToCapture(item.FirstMilliseconds),
         session.ToCapture(item.LastMilliseconds));
-
-    private static long? ParseAddress(string text)
-    {
-        var isHex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
-        return long.TryParse(isHex ? text[2..] : text, isHex ? NumberStyles.AllowHexSpecifier : NumberStyles.None,
-            CultureInfo.InvariantCulture, out var address) && address > 0 ? address : null;
-    }
 
     private static bool Contains(string? text, string? part) => part is null || text?.Contains(part, StringComparison.OrdinalIgnoreCase) == true;
 }

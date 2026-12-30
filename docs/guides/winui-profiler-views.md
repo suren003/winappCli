@@ -215,6 +215,57 @@ used it. They make the first start after a restart of the computer slower than t
 `--sort disk-reads` lists the DLLs with the most of them first. `--filter` finds DLLs by a part of
 their path.
 
+## Find large textures, repeated drawing, and endless animations
+
+An app can be busy while its screen looks still. These views show what WinUI keeps drawing. The app
+needs a WinUI version newer than Windows App SDK 2.7.2. With an older one, they say what is missing.
+
+```powershell
+winapp perf analyze .\traces\album --view textures
+```
+
+```text
+Textures  size          format                     KB  elements  surfaces
+  t380    2048 x 1120   B8G8R8A8_UNORM          8,960         1         1
+    Image Banner (o16)
+  t374    1024 x 1024   B8G8R8A8_UNORM          4,096        12         3
+    Image Thumbnail (o56), Image Thumbnail (o60), Image Thumbnail (o64) and 9 more
+  t121    704 x 704     A8_UNORM                  484        10       424
+    TextBlock Status (o20) x413, TextBlock (o36) x2, ContentPresenter (o37) x2 and 7 more
+```
+
+WinUI draws images, text, and shapes into **surfaces**. A **texture** is the graphics memory that one
+or more surfaces are in. Here, `Banner` has almost 9 MB for itself, while twelve thumbnails share 4 MB.
+
+The text `Status` got 413 surfaces in 14 seconds, although it never changed. The bar in front of it has
+an animated width. That moves the text in every frame, and WinUI draws it again each time. The
+animation is still running:
+
+```powershell
+winapp perf analyze .\traces\album --view animations
+```
+
+```text
+1 of 2 storyboards still ran when the recording ended.
+
+Running storyboards                        from ms      for ms  animations
+  a1      LoadingPulse                     1,085.4    12,942.6           2  independent
+```
+
+A storyboard that repeats forever goes on until the app stops it, even when nobody sees it.
+**independent** means that at least one of its animations runs without the UI thread. `--id a1` lists
+its animations, the elements they change, and when it started, paused, or stopped.
+
+- `textures --family surfaces` lists the elements with the most surfaces first, and `--family shared`
+  the textures that several elements use.
+- `textures --element o16` shows which textures an element used, and when. `--id t374` shows the same for
+  one texture. A **brush** fills an element, for example with the picture of an `Image`. A **mask** gives
+  text and shapes their form.
+- The memory of textures is only in recordings made with `--profile-mode elevated`.
+- `composition` counts the visuals, brushes, and other objects that WinUI created to show the app.
+  Compare two recordings to see what a change adds. `--family winui` or `--family native` lists the
+  objects, and `--id n34` shows one of them.
+
 ## Compare before and after a change
 
 Record the launch before and after you change your app, and compare the two recordings:
@@ -396,6 +447,9 @@ before  after   Element
 | `dlls` | Which DLLs were loaded, and when? Needs `--profile-stacks all` | `--filter`, `--sort disk-reads` |
 | `regions` | Which operations ran in each region? | `--id` |
 | `objects` | Which elements and visuals does the recording mention, and what happened to one? | `--type`, `--filter`, `--family element` or `visual`, `--id`, `--element` |
+| `textures` | Which textures are large, and which elements are drawn again and again? | `--family textures`, `surfaces`, or `shared`, `--id`, `--element` |
+| `animations` | Which storyboards still ran at the end, and what did one do? | `--id` |
+| `composition` | How many visuals, brushes, and other composition objects were created? | `--family winui` or `native`, `--id` |
 | `raw-events` | Which events were recorded, with all their fields? | `--id`, `--thread`, `--filter`, `--family xaml`, `composition`, or `other` |
 | `snapshots` | Which snapshots does the recording have, and how many elements are in each? | |
 | `tree` | Which elements or visuals did the app have in a snapshot? | `--id`, `--type`, `--filter`, `--element`, `--depth`, `--family xaml` or `composition` |
@@ -406,7 +460,8 @@ All of them accept `--limit`, `--offset`, `--max-bytes`, and `--json` like the
 `regions`, and `raw-events` also accept a time range.
 
 - A frame has the same ID here and in the other views, such as `c11`. A frame that only this
-  page's views know is `f12`. Regions are `r262`, objects are `o17`, and snapshots are `s1`.
+  page's views know is `f12`. Regions are `r262`, objects `o17`, textures `t374`, storyboards `a1`,
+  composition objects `n34`, and snapshots `s1`.
 - `raw-events` first lists how often each event was recorded. Add `--id`, `--thread`, or a time
   range to get the events themselves.
 - `objects --filter Quotes` finds elements by their `x:Name`. `--id o17` lists the events of one.
@@ -463,6 +518,8 @@ name other programs the app waited for. Snapshots contain the labels and item na
 | `explain --id` says that a frame was already running | The recording began in the middle of that frame. Choose another one |
 | `cpu` or `dlls` says that nothing was recorded | Record again with `--profile-stacks all` |
 | `waits` says that the recording has no thread waits | Record again with `--profile-waits` |
+| `textures`, `animations`, or `composition` says that the app's WinUI version doesn't report something | Update the app to a Windows App SDK newer than 2.7.2 and record again |
+| `textures` shows no memory | Record again with `--profile-mode elevated` |
 | Functions are listed as "(no symbols)" or "unknown code" | See [Get function names](#get-function-names). C# code is "unknown" when the recording lost the names, or when another tool made the recording without them |
 | The answer says that events are missing | The recording lost events or has more than WinUI Profiler keeps. Record a shorter scenario |
 | `tree` doesn't show an element you see in your code | It didn't exist when the snapshot was taken, for example because it is on another page. Open that page and take another snapshot |

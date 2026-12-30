@@ -338,6 +338,8 @@ internal sealed class ProfilerSession : IAsyncDisposable
 
     public double ToCapture(double sessionMs) => sessionMs + _offsetMs;
 
+    public double? ToCapture(double? sessionMs) => sessionMs + _offsetMs;
+
     public double ToSession(double captureMs) => captureMs - _offsetMs;
 
     /// <summary>The whole recording, on the clock of winapp's other views.</summary>

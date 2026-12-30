@@ -158,6 +158,65 @@ internal sealed record LatencyPath(List<LatencyPathNode> Nodes);
 internal sealed record LatencyPathNode(string Kind, string Description, int? ProcessId, int? ThreadId, double StartMilliseconds,
     double EndMilliseconds, List<LatencyPathNode> Children);
 
+/// <summary>One page of a list that the profiler keeps in its database.</summary>
+internal sealed record RowsAnswer<T>(long Total, List<T> Rows);
+
+/// <summary>An object of DirectComposition.</summary>
+/// <param name="ResourceType">DirectComposition's own number for the type of the object.</param>
+/// <param name="CreationMilliseconds">Null for an object that existed before the recording.</param>
+/// <param name="ReleaseMilliseconds">Null when the recording has no release of it.</param>
+internal sealed record NativeCompositionObject(long NativeResourceId, long? ResourceType, double? CreationMilliseconds,
+    double? ReleaseMilliseconds);
+
+/// <summary>A composition object as WinUI reported it when it created it.</summary>
+/// <param name="ResourceName">For example <c>Composition.SpriteVisual</c>.</param>
+/// <param name="NativeResourceId">The DirectComposition object it probably is; null when none or more than one fits.</param>
+internal sealed record WinUICompositionObject(string ResourceName, int ThreadId, double WinUIMilliseconds, long? NativeResourceId,
+    long? ResourceType, double? ReleaseMilliseconds);
+
+/// <param name="TextureHandle">The address of the texture.</param>
+/// <param name="TextureGraphicsObjectId">Null when several textures had this address and the recording can't tell which one it was.</param>
+/// <param name="AllocationBytes">Its memory; null when the recording doesn't tell.</param>
+internal sealed record TextureAnswer(string TextureHandle, long? TextureGraphicsObjectId, int? Width, int? Height, int? Format,
+    int ElementCount, int SurfaceCount, double? FirstObservationMs, double? LastObservationMs, long? AllocationBytes,
+    List<TextureElement>? Elements);
+
+/// <param name="ElementId">The address of the element.</param>
+/// <param name="Bindings">How often the element got a surface in the texture.</param>
+internal sealed record TextureElement(long? ElementObjectId, string? ElementId, string? ElementType, string? ElementName, int Bindings);
+
+/// <summary>A time in which an element had a surface.</summary>
+/// <param name="Role"><c>Brush</c> for content such as an image, <c>Mask</c> for the shape of, for example, text.</param>
+/// <param name="EndMs">Null when the element still had it at the end of the recording.</param>
+internal sealed record ElementSurface(long? ElementObjectId, string? ElementId, string? ElementType, string? ElementName, string Role,
+    string SurfaceId, double? StartMs, double? EndMs, string? EndReason, int? SurfaceWidth, int? SurfaceHeight, int? SurfaceFormat);
+
+/// <summary>The same as <see cref="ElementSurface"/>, with the texture that held the surface when something was drawn to it.</summary>
+/// <param name="BindingSeq">The same in all rows about one time in which the element had the surface.</param>
+internal sealed record ElementTexture(long BindingSeq, long? ElementObjectId, string? ElementId, string? ElementType, string? ElementName,
+    string Role, string SurfaceId, double? BindingStartMs, double? BindingEndMs, string? BindingEndReason, string TextureHandle,
+    long? TextureGraphicsObjectId, int? Width, int? Height, int? Format, long? AllocationBytes);
+
+/// <param name="Storyboards">All storyboards that the recording has something about.</param>
+/// <param name="DestroyedWhileActive">Those that the app deleted while they ran, for example when it closed.</param>
+/// <param name="Active">Those that still ran at the end.</param>
+internal sealed record AnimationsAnswer(long Storyboards, long DestroyedWhileActive, List<RunningStoryboard> Active);
+
+/// <param name="HasIndependentAnimation">Whether a part of it runs without the UI thread.</param>
+/// <param name="LastObservedMs">When WinUI last reported it. It reports a running storyboard about once a second.</param>
+/// <param name="Unconfirmed">Whether that was too long ago to be sure that it still ran at the end.</param>
+internal sealed record RunningStoryboard(ulong StoryboardId, string? Name, bool? HasIndependentAnimation, int? ChildCount,
+    double? ActiveSinceMs, double? ActiveForMs, double? LastObservedMs, bool Unconfirmed);
+
+/// <param name="Storyboard">Null when it didn't run at the end.</param>
+internal sealed record StoryboardAnswer(RunningStoryboard? Storyboard, List<AnimationTimeline> Timelines, List<AnimationRecord> Records);
+
+/// <param name="InCurrentRun">Whether the storyboard's latest run had it.</param>
+internal sealed record AnimationTimeline(ulong TimelineId, string? Name, string? TargetName, string? PropertyPath, bool InCurrentRun);
+
+/// <param name="Source">The event that WinUI wrote: <c>StoryboardActivity</c> or <c>AnimationActivity</c>.</param>
+internal sealed record AnimationRecord(double Milliseconds, string Source, string Operation, string? State, string? Name);
+
 // A call tree nests two JSON levels for each call.
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true, MaxDepth = 1024,
     NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals)]
@@ -174,5 +233,12 @@ internal sealed record LatencyPathNode(string Kind, string Description, int? Pro
 [JsonSerializable(typeof(CpuAnswer))]
 [JsonSerializable(typeof(SymbolizeAnswer))]
 [JsonSerializable(typeof(LatencyAnswer))]
+[JsonSerializable(typeof(RowsAnswer<NativeCompositionObject>))]
+[JsonSerializable(typeof(RowsAnswer<WinUICompositionObject>))]
+[JsonSerializable(typeof(RowsAnswer<TextureAnswer>))]
+[JsonSerializable(typeof(RowsAnswer<ElementSurface>))]
+[JsonSerializable(typeof(RowsAnswer<ElementTexture>))]
+[JsonSerializable(typeof(AnimationsAnswer))]
+[JsonSerializable(typeof(StoryboardAnswer))]
 [JsonSerializable(typeof(SymbolSearch))]
 internal sealed partial class ProfilerAnswersContext : JsonSerializerContext;

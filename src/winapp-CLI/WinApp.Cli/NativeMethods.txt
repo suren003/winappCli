@@ -142,3 +142,4 @@ GetKeyState
 SHGetKnownFolderPath
 FOLDERID_LocalAppDataLow
 KNOWN_FOLDER_FLAG
+DXGI_FORMAT

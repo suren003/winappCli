@@ -41,7 +41,7 @@ internal static class DllsView
         return new()
         {
             Rows = [.. answer.Dlls.Select(dll => new DllRow(Path.GetFileName(dll.Path), dll.Path,
-                dll.LoadMilliseconds is { } loaded ? session.ToCapture(loaded) : null, dll.HardFaults))],
+                session.ToCapture(dll.LoadMilliseconds), dll.HardFaults))],
             Total = answer.Total,
             Range = range,
             Limitations =

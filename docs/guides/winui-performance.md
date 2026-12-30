@@ -345,9 +345,10 @@ Replace element and event IDs with IDs from your results.
 | `components` | Microsoft.UI.Reactor components ranked by exclusive time, with render counts and reasons; see [Find expensive Reactor components](#find-expensive-reactor-components) |
 
 To see the steps of a launch, where the time of one frame went, which functions used the CPU, what
-the UI thread waited for, or which elements the app had, use the views `launch`, `explain`, `cpu`,
-`waits`, `dlls`, `regions`, `objects`, `raw-events`, `snapshots`, `tree`, and `tree-resources`.
-They need WinUI Profiler, which winapp offers to set up; see
+the UI thread waited for, what WinUI keeps drawing, or which elements the app had, use the views
+`launch`, `explain`, `cpu`, `waits`, `dlls`, `regions`, `objects`, `textures`, `animations`,
+`composition`, `raw-events`, `snapshots`, `tree`, and `tree-resources`. They need WinUI Profiler,
+which winapp offers to set up; see
 [Explain a slow WinUI launch or frame](winui-profiler-views.md).
 
 All views in the table accept `--from-ms` and `--to-ms`. `--thread` selects the UI thread for

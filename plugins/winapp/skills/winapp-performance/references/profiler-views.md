@@ -2,8 +2,8 @@
 
 These `perf analyze` views, `perf snapshot`, and `perf compare` use WinUI Profiler. They answer what
 the other views can't: which launch step was slow, where all the time of one frame went, which
-functions used the CPU, what the UI thread waited for, which elements the app had, and what a change
-made slower or faster.
+functions used the CPU, what the UI thread waited for, what WinUI keeps drawing, which elements the
+app had, and what a change made slower or faster.
 
 ## Before the first query
 
@@ -95,6 +95,27 @@ winapp perf analyze .\traces\startup --view waits --id r1106 --json
 - A click or timer handler that blocks the UI thread is in no frame or region. `explain` without `--id`
   then has the time in `limitations`, with the `--thread`, `--from-ms`, and `--to-ms` to use instead of
   `--id` with `waits` and `cpu`.
+
+## Textures, repeated drawing, and running animations
+
+```powershell
+winapp perf analyze .\traces\album --view textures --family surfaces --json
+winapp perf analyze .\traces\album --view textures --json
+winapp perf analyze .\traces\album --view animations --json
+```
+
+The app needs a WinUI version newer than Windows App SDK 2.7.2. If it is older, `unavailable` says so.
+
+- `textures --family surfaces` counts the surfaces of each element, most first. Hundreds mean that WinUI
+  draws the element again and again. Look for what changes or moves it, such as an animation beside it.
+- `textures` lists the largest textures first, with the elements in them. `bytes` is only there with
+  `--profile-mode elevated`. Don't add the sizes up; the textures may not have existed at the same time.
+- `--element o20` or `--id t374` lists when an element used a texture, and `endReason` why it ended.
+- `animations` lists the storyboards that still ran when the recording ended. `--id a1` returns what one
+  animates and its events. The recording can't prove which storyboard keeps the UI thread busy, so
+  suggest stopping it and recording again.
+- `composition` counts the visuals, brushes, and other objects WinUI created. An object without a release
+  isn't a leak.
 
 ## Which elements the app has
 

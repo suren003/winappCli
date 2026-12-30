@@ -35,6 +35,9 @@ internal sealed class FakeProfiler : IProcessRunner
         ["timeline"] = _ => Json(Timeline),
         ["events"] = _ => Json(Events),
         ["summary"] = _ => Json(Summary),
+        ["composition"] = _ => Json("""{ "Total": 0, "Rows": [] }"""),
+        ["gpu"] = _ => Json("""{ "Total": 0, "Rows": [] }"""),
+        ["animations"] = _ => Json("""{ "Storyboards": 0, "DestroyedWhileActive": 0, "Active": [] }"""),
         ["snapshot list"] = FakeSnapshots.List,
         ["snapshot tree"] = args => Json(FakeSnapshots.Tree(Option(args, "--tree")!)),
         ["snapshot resources"] = _ => Json(FakeSnapshots.NoCounts),
@@ -64,6 +67,25 @@ internal sealed class FakeProfiler : IProcessRunner
         AddCpuSamples();
         Answers["attribution"] = _ => Json(Attribution(FrameCpu, """{ "availability": "Available", "note": null }"""));
         Answers["latency"] = _ => Json(Latency);
+    }
+
+    /// <summary>Makes the recording one of an app whose WinUI reports composition objects, textures, and storyboards.</summary>
+    public void AddGraphics()
+    {
+        Answers["summary"] = _ => Json(Summary.Replace("\"Provider\": \"XAML-Diag\"", "\"Provider\": \"XAML-Prof\"", StringComparison.Ordinal));
+        Answers["composition"] = arguments => Json(Option(arguments, "--view") == "winui" ? WinUIObjects : NativeObjects);
+        Answers["gpu"] = arguments => Json(Option(arguments, "--view") switch
+        {
+            "TextureElements" => Textures,
+            "ElementSurfaces" => Surfaces,
+            _ => TextureUses,
+        });
+        Answers["animations"] = arguments => Option(arguments, "--storyboard") switch
+        {
+            null => Json($$"""{ "EndMs": 5030, "Storyboards": 3, "DestroyedWhileActive": 1, "Active": [ {{Pulse}} ] }"""),
+            "10" => Json(PulseHistory),
+            var id => new(3, "", $"Could not query 'session.sqlite': No bookkeeping record names storyboard {id}."),
+        };
     }
 
     public static ProcessRunResult Json(string text) => new(0, text, "");
@@ -293,5 +315,88 @@ internal sealed class FakeProfiler : IProcessRunner
             { "Provider": "XAML", "Name": "ParseXaml/Start", "Fields": "Id", "Launcher": false, "Count": 40 },
             { "Provider": "XAML-Diag", "Name": "PropertyChanged", "Fields": "", "Launcher": false, "Count": 700 },
             { "Provider": "ShellExecute", "Name": "Start", "Fields": null, "Launcher": true, "Count": 3 } ] }
+        """;
+
+    private const string WinUIObjects = """
+        { "View": "winui", "Offset": 0, "Returned": 8, "Total": 8, "NextOffset": null, "Rows": [
+            { "ThreadId": 7, "ResourceName": "Composition.ContainerVisual", "WinUIMilliseconds": 10.5, "NativeResourceId": 34, "ResourceType": 180, "ReleaseMilliseconds": null },
+            { "ThreadId": 7, "ResourceName": "Composition.ContainerVisual", "WinUIMilliseconds": 11, "NativeResourceId": 35, "ResourceType": 180, "ReleaseMilliseconds": 28 },
+            { "ThreadId": 7, "ResourceName": "Composition.SpriteVisual", "WinUIMilliseconds": 12, "NativeResourceId": 36, "ResourceType": 164, "ReleaseMilliseconds": null },
+            { "ThreadId": 7, "ResourceName": "Composition.InsetClip", "WinUIMilliseconds": 13, "NativeResourceId": 37, "ResourceType": 73, "ReleaseMilliseconds": null },
+            { "ThreadId": 7, "ResourceName": "Composition.ColorBrush", "WinUIMilliseconds": 14, "NativeResourceId": 38, "ResourceType": 73, "ReleaseMilliseconds": null },
+            { "ThreadId": 7, "ResourceName": "Composition.Surface", "WinUIMilliseconds": 15, "NativeResourceId": null, "ResourceType": null, "ReleaseMilliseconds": null },
+            { "ThreadId": 7, "ResourceName": "Composition.Surface", "WinUIMilliseconds": 16, "NativeResourceId": null, "ResourceType": null, "ReleaseMilliseconds": null },
+            { "ThreadId": 7, "ResourceName": "Composition.Surface", "WinUIMilliseconds": 17, "NativeResourceId": null, "ResourceType": null, "ReleaseMilliseconds": null } ] }
+        """;
+
+    /// <summary>The app created the last object before the recording began.</summary>
+    private const string NativeObjects = """
+        { "View": "native", "Offset": 0, "Returned": 6, "Total": 6, "NextOffset": null, "Rows": [
+            { "NativeResourceId": 34, "ResourceType": 180, "CreationMilliseconds": 10.4, "ReleaseMilliseconds": null },
+            { "NativeResourceId": 35, "ResourceType": 180, "CreationMilliseconds": 10.9, "ReleaseMilliseconds": 28 },
+            { "NativeResourceId": 36, "ResourceType": 164, "CreationMilliseconds": 11.9, "ReleaseMilliseconds": null },
+            { "NativeResourceId": 37, "ResourceType": 73, "CreationMilliseconds": 12.9, "ReleaseMilliseconds": null },
+            { "NativeResourceId": 38, "ResourceType": 73, "CreationMilliseconds": 13.9, "ReleaseMilliseconds": null },
+            { "NativeResourceId": 39, "ResourceType": null, "CreationMilliseconds": null, "ReleaseMilliseconds": 29 } ] }
+        """;
+
+    private const string Textures = """
+        { "View": "TextureElements", "Offset": 0, "Returned": 3, "Total": 3, "NextOffset": null, "Rows": [
+            { "TextureHandle": "0x000001a609cdaaa0", "TextureGraphicsObjectId": null, "Width": 64, "Height": 64, "Format": 65, "ElementCount": 1, "SurfaceCount": 1,
+              "FirstObservationMs": 12, "LastObservationMs": 12, "AllocationBytes": null, "Elements": [
+                { "ElementId": "0x000001a608856fff", "ElementType": null, "ElementName": null, "ElementObjectId": null, "Bindings": 1 } ] },
+            { "TextureHandle": "0x000001a609cdbbb0", "TextureGraphicsObjectId": 121, "Width": 704, "Height": 704, "Format": 65, "ElementCount": 1, "SurfaceCount": 40,
+              "FirstObservationMs": 11, "LastObservationMs": 29, "AllocationBytes": 495616, "Elements": [
+                { "ElementId": "0x0000022e8262f400", "ElementType": "Microsoft.UI.Xaml.Controls.Button", "ElementName": "RunScroll", "ElementObjectId": 17, "Bindings": 40 } ] },
+            { "TextureHandle": "0x000001a609cdcee0", "TextureGraphicsObjectId": 374, "Width": 1024, "Height": 1024, "Format": 87, "ElementCount": 12, "SurfaceCount": 3,
+              "FirstObservationMs": 20, "LastObservationMs": 20.1, "AllocationBytes": 4194304, "Elements": [
+                { "ElementId": "0x0000022e8262f500", "ElementType": "Microsoft.UI.Xaml.Controls.Image", "ElementName": "Thumbnail", "ElementObjectId": 56, "Bindings": 1 },
+                { "ElementId": "0x0000022e8262f600", "ElementType": "Microsoft.UI.Xaml.Controls.Image", "ElementName": "Image", "ElementObjectId": 60, "Bindings": 5 },
+                { "ElementId": "0x0000022e8262f700", "ElementType": "Microsoft.UI.Xaml.Controls.Image", "ElementName": "Thumbnail", "ElementObjectId": 58, "Bindings": 1 },
+                { "ElementId": "0x0000022e8262f800", "ElementType": "Microsoft.UI.Xaml.Controls.Image", "ElementName": "Thumbnail", "ElementObjectId": 64, "Bindings": 1 } ] } ] }
+        """;
+
+    private const string Surfaces = """
+        { "View": "ElementSurfaces", "Offset": 0, "Returned": 4, "Total": 4, "NextOffset": null, "Rows": [
+            { "StartMs": 10, "EndMs": 20, "EndReason": "SurfaceChanged", "ElementObjectId": 17, "ElementId": "0x0000022e8262f400", "ElementType": "Microsoft.UI.Xaml.Controls.Button",
+              "ElementName": "RunScroll", "Role": "Mask", "SurfaceId": "0x000001a6085eaeb0", "SurfaceWidth": 77, "SurfaceHeight": 13, "SurfaceFormat": 65 },
+            { "StartMs": 11, "EndMs": null, "EndReason": null, "ElementObjectId": 21, "ElementId": "0x0000022e8262f500", "ElementType": "Microsoft.UI.Xaml.Controls.ListView",
+              "ElementName": "Quotes", "Role": "Brush", "SurfaceId": "0x000001a6085eaec0", "SurfaceWidth": 1600, "SurfaceHeight": 400, "SurfaceFormat": 87 },
+            { "StartMs": 20, "EndMs": 30, "EndReason": "SurfaceChanged", "ElementObjectId": 17, "ElementId": "0x0000022e8262f400", "ElementType": "Microsoft.UI.Xaml.Controls.Button",
+              "ElementName": "RunScroll", "Role": "Mask", "SurfaceId": "0x000001a6085eaed0", "SurfaceWidth": 80, "SurfaceHeight": 13, "SurfaceFormat": 65 },
+            { "StartMs": 30, "EndMs": null, "EndReason": null, "ElementObjectId": 17, "ElementId": "0x0000022e8262f400", "ElementType": "Microsoft.UI.Xaml.Controls.Button",
+              "ElementName": "RunScroll", "Role": "Mask", "SurfaceId": "0x000001a6085eaee0", "SurfaceWidth": 82, "SurfaceHeight": 13, "SurfaceFormat": 65 } ] }
+        """;
+
+    /// <summary>Two uses. The first surface was drawn twice while the element had it, which gives two rows.</summary>
+    private const string TextureUses = """
+        { "View": "ElementTextures", "Offset": 0, "Returned": 3, "Total": 3, "NextOffset": null, "Rows": [
+            { "BindingSeq": 501, "ElementObjectId": 17, "ElementId": "0x0000022e8262f400", "ElementType": "Microsoft.UI.Xaml.Controls.Button", "ElementName": "RunScroll", "Role": "Mask",
+              "SurfaceId": "0x000001a6085eaeb0", "BindingStartMs": 10, "BindingEndMs": 20, "BindingEndReason": "ElementUnlinked", "TextureHandle": "0x000001a609cdbbb0",
+              "TextureGraphicsObjectId": 121, "Width": 704, "Height": 704, "Format": 65, "AllocationBytes": 495616 },
+            { "BindingSeq": 501, "ElementObjectId": 17, "ElementId": "0x0000022e8262f400", "ElementType": "Microsoft.UI.Xaml.Controls.Button", "ElementName": "RunScroll", "Role": "Mask",
+              "SurfaceId": "0x000001a6085eaeb0", "BindingStartMs": 10, "BindingEndMs": 20, "BindingEndReason": "ElementUnlinked", "TextureHandle": "0x000001a609cdbbb0",
+              "TextureGraphicsObjectId": 121, "Width": 704, "Height": 704, "Format": 65, "AllocationBytes": 495616 },
+            { "BindingSeq": 502, "ElementObjectId": 17, "ElementId": "0x0000022e8262f400", "ElementType": "Microsoft.UI.Xaml.Controls.Button", "ElementName": "RunScroll", "Role": "Mask",
+              "SurfaceId": "0x000001a6085eaed0", "BindingStartMs": 20, "BindingEndMs": null, "BindingEndReason": null, "TextureHandle": "0x000001a609cdaaa0",
+              "TextureGraphicsObjectId": null, "Width": 64, "Height": 64, "Format": 65, "AllocationBytes": null } ] }
+        """;
+
+    private const string Pulse = """
+        { "StoryboardId": 10, "Name": "LoadingPulse", "Run": 1, "State": "Active", "HasIndependentAnimation": true, "ChildCount": 2,
+          "ActiveSinceMs": 30, "ActiveForMs": 5000, "LastObservedMs": 1030, "Unconfirmed": true }
+        """;
+
+    /// <summary>WinUI wrote each record in both of its events, and an animation of an earlier run is still known.</summary>
+    private const string PulseHistory = $$"""
+        { "Storyboard": {{Pulse}}, "Timelines": [
+            { "TimelineId": 11, "ParentTimelineId": 10, "RootTimelineId": 10, "Name": null, "TargetName": "LoadingDot", "PropertyPath": "Opacity", "AnimationKind": "Timeline", "InCurrentRun": true },
+            { "TimelineId": 12, "ParentTimelineId": 10, "RootTimelineId": 10, "Name": "Grow", "TargetName": null, "PropertyPath": "Width", "AnimationKind": "Timeline", "InCurrentRun": true },
+            { "TimelineId": 9, "ParentTimelineId": 10, "RootTimelineId": 10, "Name": "Old", "TargetName": null, "PropertyPath": null, "AnimationKind": "Timeline", "InCurrentRun": false } ],
+          "Records": [
+            { "Milliseconds": 29, "Source": "AnimationActivity", "TimelineId": 10, "Operation": "Begin", "State": null, "Name": "LoadingPulse" },
+            { "Milliseconds": 29, "Source": "StoryboardActivity", "TimelineId": 10, "Operation": "Begin", "State": "NotStarted", "Name": "LoadingPulse" },
+            { "Milliseconds": 30, "Source": "AnimationActivity", "TimelineId": 10, "Operation": "ObservedActive", "State": null, "Name": "LoadingPulse" },
+            { "Milliseconds": 30, "Source": "StoryboardActivity", "TimelineId": 10, "Operation": "Observed", "State": "Active", "Name": "LoadingPulse" } ] }
         """;
 }

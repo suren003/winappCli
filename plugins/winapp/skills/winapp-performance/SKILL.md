@@ -77,8 +77,9 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
 7. For a slow launch, to see where the whole time of one frame went, in which functions,
    and what the UI thread waited for, to list the elements the app has, or to check a fix by
    comparing recordings from before and after it, follow
-   [explain a slow launch or frame](references/profiler-views.md). Those commands need the
-   user's permission once.
+   [explain a slow launch or frame](references/profiler-views.md). It also covers large
+   textures, elements that are drawn again and again, and storyboards that never stop.
+   Those commands need the user's permission once.
 8. Report the affected operation, observed response interval or elapsed-work candidate, supporting event IDs, coverage gaps, and one concrete next experiment. A proven cause or working fix is not required to report a supported performance concern. Preserve stdout when partial results accompany a nonzero exit code.
 
 ## Guardrails

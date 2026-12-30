@@ -19,6 +19,8 @@ internal sealed class ProfilerFindings
     public ExplainSummary? Explain { get; init; }
     public CpuSummary? Cpu { get; init; }
     public WaitsSummary? Waits { get; init; }
+    public AnimationsSummary? Animations { get; init; }
+    public StoryboardRow? Storyboard { get; init; }
     public ObjectRow? Object { get; init; }
     public SnapshotSummary? Snapshot { get; init; }
     public SnapshotNodeDetails? Node { get; init; }
@@ -57,6 +59,9 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions, SnapshotViews sna
         ["regions"] = new(["--id", "--thread", .. Range], true, RegionsView.ReadAsync) { Validate = RegionsView.Validate },
         ["objects"] = new(["--id", "--element", "--family", "--type", "--filter"], false, ObjectsView.ReadAsync) { Validate = ObjectsView.Validate },
         ["raw-events"] = new(["--id", "--thread", "--family", "--filter", .. Range], true, RawEventsView.ReadAsync) { Validate = RawEventsView.Validate },
+        ["composition"] = new(["--id", "--family"], false, CompositionView.ReadAsync) { Validate = CompositionView.Validate },
+        ["textures"] = new(["--id", "--element", "--family"], false, TexturesView.ReadAsync) { Validate = TexturesView.Validate },
+        ["animations"] = new(["--id"], false, AnimationsView.ReadAsync) { Validate = AnimationsView.Validate },
         ["snapshots"] = new([], false, null),
         ["tree"] = new(["--id", "--family", "--element", "--type", "--filter", "--depth"], false, null) { Validate = SnapshotViews.ValidateTree },
         ["tree-resources"] = new(["--id"], false, null),
@@ -125,6 +130,7 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions, SnapshotViews sna
     {
         "launch" or "snapshots" or "tree" or "tree-resources" => true,
         "cpu" => options.Depth is not null || options.Filter is not null,
+        "composition" => options.Family is null,
         _ => false,
     };
 
@@ -162,6 +168,8 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions, SnapshotViews sna
             Explain = findings.Explain,
             Cpu = findings.Cpu,
             Waits = findings.Waits,
+            Animations = findings.Animations,
+            Storyboard = findings.Storyboard,
             Object = findings.Object,
             Snapshot = findings.Snapshot,
             Node = findings.Node,
@@ -188,7 +196,7 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions, SnapshotViews sna
     internal static void Fit(ProfilerResult result, int maxBytes)
     {
         maxBytes -= Encoding.UTF8.GetByteCount(Environment.NewLine);
-        IList?[] lists = [result.Explain?.AppFunctions, result.Explain?.HottestFunctions, result.Waits?.CriticalPath];
+        IList?[] lists = [result.Explain?.AppFunctions, result.Explain?.HottestFunctions, result.Waits?.CriticalPath, result.Storyboard?.Animations];
         while (JsonSerializer.SerializeToUtf8Bytes(result, ProfilerResultContext.Default.ProfilerResult).Length > maxBytes)
         {
             // The longest list gives way first. Only the rows have another page.

@@ -2441,8 +2441,9 @@ complete start/mark/stop/query workflow and interpretation limits.
 
 Use `--view launch` to find the slowest step of a launch, `--view explain` to see where
 the time of one frame went, `--view cpu` to see which functions used the CPU, and
-`--view waits` to see what the UI thread waited for. See
-[Explain a slow WinUI launch or frame](guides/winui-profiler-views.md).
+`--view waits` to see what the UI thread waited for. `--view textures` finds large textures
+and elements that are drawn again and again, and `--view animations` finds storyboards that
+never stop. See [Explain a slow WinUI launch or frame](guides/winui-profiler-views.md).
 
 Use `perf snapshot` to save every element the app has, with its size and properties, in a
 running recording or in a file of its own:

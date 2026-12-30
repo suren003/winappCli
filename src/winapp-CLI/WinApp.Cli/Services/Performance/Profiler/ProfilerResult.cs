@@ -27,6 +27,9 @@ internal sealed class ProfilerResult
     public ExplainSummary? Explain { get; init; }
     public CpuSummary? Cpu { get; init; }
     public WaitsSummary? Waits { get; init; }
+    public AnimationsSummary? Animations { get; init; }
+    /// <summary>The storyboard whose events the rows are.</summary>
+    public StoryboardRow? Storyboard { get; init; }
     /// <summary>The object whose events the rows are.</summary>
     public ObjectRow? Object { get; init; }
     public SnapshotSummary? Snapshot { get; init; }
@@ -102,6 +105,19 @@ internal sealed record WaitWaker(int ProcessId, string? Process, int? ThreadId, 
 /// <param name="Stack">The functions around the one the row names, the innermost first.</param>
 internal sealed record LongestWait(double FromMs, double Ms, string? WaitReason, WaitWaker? WokenBy, List<StackFunction> Stack);
 
+/// <param name="Storyboards">All storyboards that the recording has something about.</param>
+/// <param name="Running">Those that still ran when the recording ended.</param>
+/// <param name="DeletedWhileRunning">Those that the app deleted while they ran, for example when it closed.</param>
+internal sealed record AnimationsSummary(long Storyboards, int Running, long DeletedWhileRunning);
+
+/// <param name="Target">The x:Name of the object that the animation changes.</param>
+internal sealed record AnimationReference(string Id, string? Name, string? Target, string? Property);
+
+/// <summary>An element that a row is about.</summary>
+/// <param name="Id">Its ID for <c>--view objects</c>, or its address when the recording has too little about it.</param>
+/// <param name="Surfaces">In a texture, how often the element got a surface there.</param>
+internal sealed record ElementReference(string Id, string? Type, string? Name, int? Surfaces = null);
+
 [JsonDerivedType(typeof(LaunchStepRow))]
 [JsonDerivedType(typeof(IntervalRow))]
 [JsonDerivedType(typeof(StepTimeRow))]
@@ -112,6 +128,13 @@ internal sealed record LongestWait(double FromMs, double Ms, string? WaitReason,
 [JsonDerivedType(typeof(FunctionRow))]
 [JsonDerivedType(typeof(CallRow))]
 [JsonDerivedType(typeof(WaitRow))]
+[JsonDerivedType(typeof(CompositionCountRow))]
+[JsonDerivedType(typeof(CompositionObjectRow))]
+[JsonDerivedType(typeof(TextureRow))]
+[JsonDerivedType(typeof(TextureUseRow))]
+[JsonDerivedType(typeof(SurfaceCountRow))]
+[JsonDerivedType(typeof(StoryboardRow))]
+[JsonDerivedType(typeof(StoryboardEventRow))]
 [JsonDerivedType(typeof(SnapshotRow))]
 [JsonDerivedType(typeof(TreeNodeRow))]
 [JsonDerivedType(typeof(ResourceCountRow))]
@@ -177,6 +200,56 @@ internal sealed record CallRow(string Kind, int Depth, string? Name, string Modu
 /// <param name="Percent">Of the whole duration.</param>
 internal sealed record WaitRow(string? Name, string Module, string WaitedFor, double Ms, double? Percent, int Count, LongestWait Longest)
     : ProfilerRow(null, "wait");
+
+/// <summary>How many composition objects of one type there were.</summary>
+/// <param name="Family"><c>winui</c> for what WinUI reported, <c>native</c> for what DirectComposition reported about the same objects.</param>
+/// <param name="Type">For <c>native</c>, inferred; null when it isn't clear.</param>
+/// <param name="NativeType">DirectComposition's own number for the type.</param>
+/// <param name="Released">Null for <c>winui</c>, which only reports new objects.</param>
+internal sealed record CompositionCountRow(string Family, string? Type, long? NativeType, int Created, int? Released)
+    : ProfilerRow(null, "count");
+
+/// <param name="Id">For an object that WinUI reported, the DirectComposition object it probably is; null when that isn't clear.</param>
+/// <param name="CreatedMs">Null for an object that existed before the recording.</param>
+/// <param name="ReleasedMs">Null when the recording has no release of it.</param>
+internal sealed record CompositionObjectRow(string? Id, string Family, string? Type, long? NativeType, double? CreatedMs, double? ReleasedMs,
+    int? ThreadId) : ProfilerRow(Id, "object");
+
+/// <param name="Bytes">Its memory; null when the recording doesn't tell.</param>
+/// <param name="FirstMs">When WinUI first used it in the recording.</param>
+/// <param name="Elements">The elements with the most surfaces in it. <paramref name="ElementCount"/> has the number of all.</param>
+internal sealed record TextureRow(string Id, int? Width, int? Height, string? Format, long? Bytes, double? FirstMs, double? LastMs,
+    int SurfaceCount, int ElementCount, List<ElementReference> Elements) : ProfilerRow(Id, "texture");
+
+/// <summary>A time in which an element had a texture or a surface.</summary>
+/// <param name="Id">The texture, or the address of the surface.</param>
+/// <param name="Element">Null when WinUI didn't tell which one it was.</param>
+/// <param name="Role"><c>brush</c> for content such as an image, <c>mask</c> for the shape of, for example, text.</param>
+/// <param name="ToMs">Null when the element still had it at the end of the recording.</param>
+/// <param name="EndReason">In words, for example <c>surface changed</c>.</param>
+/// <param name="Surface">For a texture, the address of the surface in it.</param>
+internal sealed record TextureUseRow(string Id, string Kind, ElementReference? Element, string Role, double? FromMs, double? ToMs,
+    string? EndReason, int? Width, int? Height, string? Format, long? Bytes = null, string? Surface = null) : ProfilerRow(Id, Kind);
+
+/// <summary>How often WinUI gave an element a surface.</summary>
+/// <param name="Element">Null for all surfaces for which WinUI didn't tell the element.</param>
+/// <param name="Role"><c>brush</c> for content such as an image, <c>mask</c> for the shape of, for example, text.</param>
+/// <param name="Width">The width of the latest one, in pixels.</param>
+internal sealed record SurfaceCountRow(ElementReference? Element, string Role, int Surfaces, int? Width, int? Height, string? Format,
+    double? FirstMs, double? LastMs) : ProfilerRow(null, "count");
+
+/// <param name="Running">Whether it still ran when the recording ended.</param>
+/// <param name="LastSeenMs">When WinUI last reported it. It reports a running storyboard about once a second.</param>
+/// <param name="Unconfirmed">True when that was too long ago to be sure that it still ran.</param>
+/// <param name="Independent">Whether a part of it runs without the UI thread.</param>
+/// <param name="Animations">Its animations; only for one storyboard, and only when the recording has them.</param>
+internal sealed record StoryboardRow(string Id, string? Name, bool Running, double? FromMs = null, double? DurationMs = null,
+    double? LastSeenMs = null, bool? Unconfirmed = null, bool? Independent = null, int? AnimationCount = null,
+    List<AnimationReference>? Animations = null) : ProfilerRow(Id, "storyboard");
+
+/// <param name="Event">In words, for example <c>begin requested</c>.</param>
+/// <param name="State">The state it had then, for example <c>active</c>.</param>
+internal sealed record StoryboardEventRow(double TimeMs, string Event, string? State) : ProfilerRow(null, "event");
 
 /// <summary>An answer of <c>--view waits</c> as the capture keeps it.</summary>
 /// <param name="SymbolPath">Where the names of functions were looked up.</param>

@@ -75,6 +75,9 @@ internal sealed partial class PerfCommand
             case "raw-events":
                 PrintEvents(console, result);
                 break;
+            case "composition" or "textures" or "animations":
+                PrintGraphics(console, result, directory);
+                break;
         }
         if (result.Unavailable is { } reason)
         {
