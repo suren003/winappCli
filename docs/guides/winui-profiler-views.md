@@ -261,7 +261,8 @@ its animations, the elements they change, and when it started, paused, or stoppe
 - `textures --element o16` shows which textures an element used, and when. `--id t374` shows the same for
   one texture. A **brush** fills an element, for example with the picture of an `Image`. A **mask** gives
   text and shapes their form.
-- The memory of textures is only in recordings made with `--profile-mode elevated`.
+- The memory of textures is only in recordings made with `--profile-mode elevated`. The list covers the
+  whole recording. A snapshot shows [the textures of one moment](#see-the-textures-of-one-moment).
 - `composition` counts the visuals, brushes, and other objects that WinUI created to show the app.
   Compare two recordings to see what a change adds. `--family winui` or `--family native` lists the
   objects, and `--id n34` shows one of them.
@@ -392,6 +393,30 @@ Snapshots                                   at ms  elements  visuals
 If the number of elements keeps growing while the app shows the same page, it adds elements and
 never removes them. A recording can have 100 snapshots.
 
+### See the textures of one moment
+
+When the recording has ended, `tree-resources` tells which textures the app had when a snapshot was
+taken. Here, the WinUI Gallery shows its page with all controls:
+
+```powershell
+winapp perf analyze .\traces\gallery --view tree-resources --id all-controls
+```
+
+```text
+Snapshot s2 (all-controls) at 36,975 ms: 71 textures, at least 22,268 KB
+
+Textures  size          format                      KB
+  t3060   1856 x 1184   R8G8B8A8_UNORM           8,584
+  t2970   1568 x 1024   B8G8R8A8_UNORM           6,272
+  t3057   1568 x 1024   B8G8R8A8_UNORM           6,272
+  t973    1024 x 1024   B8G8R8A8_UNORM           4,096
+```
+
+The memory needs a recording made with `--profile-mode elevated`. Such a recording also has the number
+of composition objects of each type, such as visuals and brushes. WinUI versions newer than Windows App
+SDK 2.7.2 tell the names of these types and count what they create. With older ones, the types only
+have numbers, such as `type 180`.
+
 ### Take a snapshot without a recording
 
 ```powershell
@@ -399,8 +424,8 @@ winapp perf snapshot --app MyApp --output .\tree.json
 winapp perf analyze .\tree.json
 ```
 
-`--app` accepts a process name, window title, or process ID. The views `tree` and
-`tree-resources` work on such a file.
+`--app` accepts a process name, window title, or process ID. The view `tree` works on such a file.
+Textures are only known for snapshots of a recording.
 
 Snapshots work for WinUI 3 apps that are built for x64 or ARM64 and have an open window. You need
 administrator rights only when the app runs as administrator.
@@ -436,6 +461,21 @@ before  after   Element
   elements, such as a `Grid` or `TextBlock`, while they stay on the screen.
 - `--family composition` compares the visuals.
 
+For two snapshots of one recording, the answer also has the textures that came and went, and the types
+of composition objects whose number changed:
+
+```text
+Textures: 34 before (20,956 KB), 71 after (22,268 KB)
+  38 added, 1 removed
+
+ before KB  after KB  Texture
+                 668  t4865, 928 x 736, A8_UNORM, added
+                 668  t5610, 928 x 736, A8_UNORM, added
+                 644  t3072, 896 x 736, A8_UNORM, added
+                 644  t3075, 896 x 736, A8_UNORM, added
+        12            t3055, 8 x 1033, A8_UNORM, removed
+```
+
 ## Choose a view
 
 | View | Question it answers | Options |
@@ -453,7 +493,7 @@ before  after   Element
 | `raw-events` | Which events were recorded, with all their fields? | `--id`, `--thread`, `--filter`, `--family xaml`, `composition`, or `other` |
 | `snapshots` | Which snapshots does the recording have, and how many elements are in each? | |
 | `tree` | Which elements or visuals did the app have in a snapshot? | `--id`, `--type`, `--filter`, `--element`, `--depth`, `--family xaml` or `composition` |
-| `tree-resources` | How many visuals, brushes, and surfaces had WinUI created when a snapshot was taken? Needs a WinUI version that counts them | `--id` |
+| `tree-resources` | Which textures did the app have when a snapshot was taken, and how many visuals and brushes? | `--id` |
 
 All of them accept `--limit`, `--offset`, `--max-bytes`, and `--json` like the
 [other views](winui-performance.md#analyze-the-recording). `explain`, `cpu`, `waits`, `dlls`,
@@ -500,7 +540,7 @@ To use a profiler you built yourself, set `WINAPP_PROFILER_DIR` to the folder wi
 
 The first command on this page that reads `trace.etl` keeps the result in the recording's `profiler`
 folder. That takes a few seconds; later ones use the folder. winapp creates it again when you
-delete it. The views of snapshots don't need it.
+delete it. `snapshots` and `tree` don't need it.
 
 To let someone else look at a recording, send `capture.json` and the folders `profiler` and
 `snapshots` without `trace.etl`. The views on this page and `perf compare` work on the copy, `waits`

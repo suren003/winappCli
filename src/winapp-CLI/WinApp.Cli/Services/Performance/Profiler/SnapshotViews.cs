@@ -170,9 +170,10 @@ internal sealed class SnapshotViews(ProfilerTool tool, ProfilerSessions sessions
     private async Task<ProfilerResult> ResourcesAsync(PerfCaptureDocument? capture, SnapshotSummary summary, ProfilerInstallation profiler,
         PerfQueryOptions options, bool json, CancellationToken token)
     {
-        var answer = await tool.ExecuteAsync(profiler, ["snapshot", "resources", summary.File, "--json"], json, null, token);
-        var found = Read(profiler, answer, summary.File, SnapshotAnswersContext.Default.SnapshotResourcesAnswer);
-        List<string> limitations = [];
+        var (found, missing) = await SnapshotGraphics.AskAsync(tool, sessions, profiler, [summary.File], json, token);
+        found ??= Read(profiler, await tool.ExecuteAsync(profiler, ["snapshot", "resources", summary.File, "--json"], json, null, token),
+            summary.File, SnapshotAnswersContext.Default.SnapshotResourcesAnswer);
+        List<string> limitations = missing is null ? [.. SnapshotGraphics.Notes(found)] : [missing];
         List<string> problems = [];
         switch (found.Resources.AfterStatus)
         {
@@ -186,8 +187,12 @@ internal sealed class SnapshotViews(ProfilerTool tool, ProfilerSessions sessions
                 limitations.Add("Resource counts are not available in this WinUI version.");
                 break;
         }
-        return Page(capture, options, new() { Rows = SnapshotCounts.Rows(found), Snapshot = summary, Limitations = [.. limitations] },
-            [.. problems]);
+        return Page(capture, options, new()
+        {
+            Rows = [.. SnapshotGraphics.Rows(found), .. SnapshotCounts.Rows(found)],
+            Snapshot = SnapshotGraphics.Summarize(summary, found.Textures),
+            Limitations = [.. limitations],
+        }, [.. problems]);
     }
 
     private async Task<SnapshotTree> ReadTreeAsync(ProfilerInstallation profiler, string file, string family, bool json, CancellationToken token)

@@ -6,7 +6,7 @@ using WinApp.Cli.Helpers;
 namespace WinApp.Cli.Services.Performance.Profiler;
 
 /// <summary>Compares two snapshots of an app's element tree. Both must be from the same run of the app.</summary>
-internal sealed class SnapshotComparison(ProfilerTool tool)
+internal sealed class SnapshotComparison(ProfilerTool tool, ProfilerSessions sessions)
 {
     private static readonly string[] Changes = ["added", "removed", "properties", "moved", "reordered", "replaced"];
 
@@ -34,6 +34,12 @@ internal sealed class SnapshotComparison(ProfilerTool tool)
                 : "Visuals often get another object without being created again.") + " --changes replaced lists them.");
         }
         var (resources, problem) = Resources(answer.Resources, limitations);
+        SnapshotResourcesAnswer? graphics = null;
+        if (node is null)
+        {
+            (graphics, var missing) = await SnapshotGraphics.AskAsync(tool, sessions, profiler, [before, after], json, token);
+            limitations.AddRange(graphics is null ? [missing!] : SnapshotGraphics.Notes(graphics));
+        }
         return new()
         {
             Snapshots = new(new(before, differences.Before), new(after, differences.After)),
@@ -42,6 +48,8 @@ internal sealed class SnapshotComparison(ProfilerTool tool)
             Changes = changes,
             Node = node is null ? null : differences.Describe(node),
             Resources = resources,
+            Textures = SnapshotGraphics.Differences(graphics?.Textures),
+            Composition = SnapshotGraphics.Differences(graphics?.Composition),
             Rows = differences.Select(node, request.Changes, request.Properties == "all"),
             Limitations = [.. limitations],
         };

@@ -31,8 +31,9 @@ internal sealed record SnapshotHistoryAnswer(long? ObjectId, SnapshotHistoryEven
 
 internal sealed record SnapshotHistoryEvent(double RelativeMilliseconds, int ThreadId, string ProviderName, string Name, long? FrameNumber);
 
-/// <summary>The counts of one snapshot, or of two. With one snapshot its values are in <c>after</c>.</summary>
-internal sealed record SnapshotResourcesAnswer(SnapshotResources Resources);
+/// <summary>What the app had at one snapshot, or at two. With one snapshot its values are in <c>after</c>.</summary>
+/// <param name="Textures">Null without the recording of the snapshots, like <paramref name="Composition"/>.</param>
+internal sealed record SnapshotResourcesAnswer(SnapshotResources Resources, SnapshotTextures? Textures, SnapshotComposition? Composition);
 
 internal sealed record SnapshotResources(string? BeforeStatus, string? AfterStatus, SnapshotCounter[]? Rows);
 
@@ -40,6 +41,20 @@ internal sealed record SnapshotResources(string? BeforeStatus, string? AfterStat
 /// <param name="IsTracked">False when WinUI has a counter for this but never changes it.</param>
 internal sealed record SnapshotCounter(string Metric, int? ResourceIndex, string? ResourceName, bool IsBytes, bool? IsTracked,
     decimal? Before, decimal? After, decimal? Delta);
+
+/// <param name="Note">Why a snapshot has no textures, or what can be missing.</param>
+/// <param name="BeforeBytes">The memory of the textures whose size is known.</param>
+internal sealed record SnapshotTextures(string? BeforeStatus, string? AfterStatus, string? Note, decimal? BeforeBytes, decimal? AfterBytes,
+    SnapshotTexture[]? Rows);
+
+/// <param name="Change"><c>unchanged</c>, <c>added</c>, <c>removed</c> or <c>changed</c>; null for one snapshot.</param>
+internal sealed record SnapshotTexture(long Id, string? Format, int? Width, int? Height, decimal? BeforeBytes, decimal? AfterBytes,
+    string? Change);
+
+internal sealed record SnapshotComposition(string? BeforeStatus, string? AfterStatus, string? Note, SnapshotCompositionCount[]? Rows);
+
+/// <param name="ResourceName">WinUI's name of the type, or a text that says its number.</param>
+internal sealed record SnapshotCompositionCount(string ResourceName, long?[]? NativeTypes, long? Before, long? After);
 
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(SnapshotEvent))]

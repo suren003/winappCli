@@ -139,6 +139,8 @@ internal sealed record ElementReference(string Id, string? Type, string? Name, i
 [JsonDerivedType(typeof(TreeNodeRow))]
 [JsonDerivedType(typeof(ResourceCountRow))]
 [JsonDerivedType(typeof(AllocatorRow))]
+[JsonDerivedType(typeof(SnapshotTextureRow))]
+[JsonDerivedType(typeof(SnapshotCompositionRow))]
 internal abstract record ProfilerRow(
     [property: JsonPropertyOrder(-2)] string? Id,
     [property: JsonPropertyOrder(-1)] string Kind);

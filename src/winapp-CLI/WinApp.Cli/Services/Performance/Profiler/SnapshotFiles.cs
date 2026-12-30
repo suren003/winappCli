@@ -73,6 +73,16 @@ internal static class SnapshotFiles
             throw new ArgumentException($"This recording has no snapshot '{id}'. List them with --view snapshots.");
     }
 
+    /// <summary>The recording that these files are snapshots of; null when they are of no recording or of several.</summary>
+    public static PerfCaptureDocument? RecordingOf(string[] files)
+    {
+        var folders = files.Select(Path.GetDirectoryName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return folders is [{ } folder] && FolderName.Equals(Path.GetFileName(folder), StringComparison.OrdinalIgnoreCase) &&
+            Path.GetDirectoryName(folder) is { } directory && File.Exists(Path.Join(directory, "capture.json"))
+                ? PerfCaptureDocument.Load(directory)
+                : null;
+    }
+
     public static string Id(int position) => "s" + position.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>The names of a series: name, name-2, name-3, ...</summary>

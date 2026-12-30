@@ -208,7 +208,7 @@ public class PerfGraphicsViewTests : PerfProfilerTestBase
 
     [TestMethod]
     [DataRow("composition", "n99", "composition object is n99")]
-    [DataRow("textures", "t99", "texture is t99")]
+    [DataRow("textures", "t99", "use texture t99")]
     [DataRow("animations", "a99", "storyboard is a99")]
     public async Task AnUnknownIdSaysWhereToFindOthers(string view, string id, string message)
     {

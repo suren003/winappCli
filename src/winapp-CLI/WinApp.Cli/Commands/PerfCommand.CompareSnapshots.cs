@@ -37,6 +37,14 @@ internal sealed partial class PerfCommand
             }
             console.WriteLine();
         }
+        if (result.Textures is { } textures)
+        {
+            PrintTextureDifferences(console, textures);
+        }
+        if (result.Composition is { } composition)
+        {
+            PrintCompositionDifferences(console, composition);
+        }
         if (result.Resources is { } resources)
         {
             PrintResourceDifferences(console, resources);
@@ -126,6 +134,49 @@ internal sealed partial class PerfCommand
         { Before: { } before } => PropertyValue(before),
         _ => property.After is { } after ? PropertyValue(after) : "",
     };
+
+    private static void PrintTextureDifferences(IAnsiConsole console, TextureDifferences textures)
+    {
+        console.WriteLine($"Textures: {Side(textures.Before, textures.BeforeBytes, "before")}, {Side(textures.After, textures.AfterBytes, "after")}");
+        (int Count, string What)[] kinds = [(textures.Added, "added"), (textures.Removed, "removed"), (textures.Changed, "changed")];
+        var counts = string.Join(", ", kinds.Where(kind => kind.Count > 0).Select(kind => Inv($"{kind.Count:N0} {kind.What}")));
+        console.WriteLine("  " + (counts.Length > 0 ? counts : "unchanged"));
+        if (textures.Largest.Count > 0)
+        {
+            console.WriteLine();
+            WriteColumns(console, $"{"before KB",10}{"after KB",10}", "  Texture");
+            foreach (var texture in textures.Largest)
+            {
+                string[] what = [texture.Id, Size(texture.Width, texture.Height), texture.Format ?? "", texture.Change];
+                console.WriteLine($"{Kilobytes(texture.BeforeBytes),10}{Kilobytes(texture.AfterBytes),10}  {string.Join(", ", what.Where(part => part.Length > 0))}");
+            }
+            if (textures.Added + textures.Removed + textures.Changed - textures.Largest.Count is > 0 and var smaller)
+            {
+                console.WriteLine(Inv($"{"",22}and {smaller:N0} smaller"));
+            }
+        }
+        console.WriteLine();
+
+        static string Side(int count, long? bytes, string side) => Inv($"{count:N0} {side}") + (bytes is null ? "" : $" ({Kilobytes(bytes)} KB)");
+    }
+
+    private static void PrintCompositionDifferences(IAnsiConsole console, List<CompositionDifference> types)
+    {
+        if (types.Count == 0)
+        {
+            console.WriteLine("The number of composition objects didn't change.");
+        }
+        else
+        {
+            WriteColumns(console, $"{"Composition objects",-36}", $"{"before",14}{"after",14}{"change",12}");
+            foreach (var type in types)
+            {
+                var change = (type.After - type.Before).ToString("+#,0;-#,0;0", CultureInfo.InvariantCulture);
+                console.WriteLine(Inv($"  {Cell(type.Type ?? NativeType(type.NativeType), 34)}{type.Before,14:N0}{type.After,14:N0}{change,12}"));
+            }
+        }
+        console.WriteLine();
+    }
 
     private static void PrintResourceDifferences(IAnsiConsole console, ResourceDifferences resources)
     {

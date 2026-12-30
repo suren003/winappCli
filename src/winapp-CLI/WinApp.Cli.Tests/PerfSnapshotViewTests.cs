@@ -288,6 +288,82 @@ public class PerfSnapshotViewTests : BaseCommandTests
     }
 
     [TestMethod]
+    public async Task TreeResourcesShowsTheTexturesAndObjectsOfThatMoment()
+    {
+        _profiler.Answers["snapshot resources"] = _ => FakeProfiler.Json(FakeSnapshots.Graphics);
+
+        var (code, output) = await AnalyzeAsync(_capture.FullName, "--view", "tree-resources");
+
+        Assert.AreEqual(0, code);
+        Assert.Contains($"""
+            Snapshot s2 (after click) at 25 ms: 3 textures, at least 8,964 KB
+
+            Textures  size          format                      KB
+              t380    2048 x 1120   B8G8R8A8_UNORM           8,960
+              t91     32 x 32       A8_UNORM                     4
+              t33     256 x 80      B8G8R8A8_UNORM
+            Composition objects                             in use
+              ContainerVisual                                  207
+              type 125                                           6
+            What the textures are for: winapp perf analyze {_capture.FullName} --view textures
+
+            The size of 1 of 3 textures isn't known.
+            """.Replace("\r\n", "\n"), output);
+        var arguments = _profiler.Runs.Single(run => run is ["snapshot", "resources", ..]);
+        Assert.AreEqual(Path.Join(_capture.FullName, "snapshots", "after click.json"), arguments[2]);
+        Assert.IsNotNull(FakeProfiler.Option(arguments, "--session"));
+
+        // The suggested view needs the recording's folder, also when the snapshot's file was given.
+        (code, output) = await AnalyzeAsync(arguments[2], "--view", "tree-resources");
+        Assert.AreEqual(0, code);
+        Assert.Contains($"What the textures are for: winapp perf analyze {_capture.FullName} --view textures\n", output);
+    }
+
+    [TestMethod]
+    public async Task TreeResourcesSaysWhatOnlyAdministratorRecordingsHave()
+    {
+        _profiler.Answers["snapshot resources"] = _ => FakeProfiler.Json(FakeSnapshots.GraphicsWithoutAdministrator);
+
+        var result = await QueryAsync(new("tree-resources"));
+
+        Assert.AreEqual(new SnapshotTextureRow("t33", 256, 80, "B8G8R8A8_UNORM", null), result.Rows.Single());
+        Assert.AreEqual((1, null, 1), (result.Snapshot!.Textures, result.Snapshot.TextureBytes, result.Snapshot.TexturesWithoutSize));
+        Assert.AreSequenceEqual(
+            [
+                "Only recordings made as administrator tell how much memory a texture takes.",
+                "Only recordings made as administrator have composition objects.",
+            ], result.Limitations.Take(2).ToArray());
+    }
+
+    [TestMethod]
+    public async Task TreeResourcesSaysWhyTypesHaveNoNames()
+    {
+        const string Reason = "DirectComposition only numbers its types. WinUI versions newer than Windows App SDK 2.7.2 tell their names.";
+        _profiler.Answers["snapshot resources"] = _ => FakeProfiler.Json(FakeSnapshots.Graphics);
+        Assert.DoesNotContain(Reason, (await QueryAsync(new("tree-resources"))).Limitations);
+
+        _profiler.Answers["snapshot resources"] = _ => FakeProfiler.Json(FakeSnapshots.Graphics.Replace("Composition.ContainerVisual", "Native resource type 180", StringComparison.Ordinal));
+        Assert.Contains(Reason, (await QueryAsync(new("tree-resources"))).Limitations);
+    }
+
+    [TestMethod]
+    [DataRow("recording", "is known when the recording has ended.")]
+    [DataRow("completed", "isn't known. WinUI Profiler")]
+    public async Task TreeResourcesHasTheCountsWhenTheTexturesAreNotKnown(string state, string reason)
+    {
+        Change(capture => capture.State = state);
+        // An older profiler doesn't know the option.
+        _profiler.Answers["snapshot resources"] = args => FakeProfiler.Option(args, "--session") is null
+            ? FakeProfiler.Json(FakeSnapshots.Counts)
+            : new(2, "", "Unknown option --session.");
+
+        var result = await QueryAsync(new("tree-resources"));
+
+        Assert.HasCount(3, result.Rows);
+        Assert.StartsWith("Which textures and composition objects the app had " + reason, result.Limitations[0]);
+    }
+
+    [TestMethod]
     public async Task ASnapshotFileOutsideARecordingHasOnlyTheTreeViews()
     {
         var file = Path.Join(_tempDirectory.FullName, "before.json");
@@ -297,6 +373,7 @@ public class PerfSnapshotViewTests : BaseCommandTests
         Assert.AreEqual(0, code);
         Assert.Contains($"Snapshot {file}: 5 elements\n", output);
         Assert.AreEqual(0, (await AnalyzeAsync(file, "--view", "tree-resources")).Code);
+        Assert.Contains("is only known for snapshots of a recording.", (await QueryAsync(new("tree-resources"), file)).Limitations[0]);
 
         Assert.Contains("A snapshot file has --view tree and --view tree-resources.", await ErrorAsync(file, "--view", "explain"));
         Assert.Contains("Leave it out for a snapshot file.", await ErrorAsync(file, "--id", "s1"));

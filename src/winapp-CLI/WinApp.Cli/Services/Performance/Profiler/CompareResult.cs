@@ -25,6 +25,10 @@ internal sealed class CompareResult
     public NodeChangeCounts? Changes { get; init; }
     public NodeDifference? Node { get; init; }
     public ResourceDifferences? Resources { get; init; }
+    /// <summary>For snapshots; null when the recording doesn't tell, or with <c>--element</c>.</summary>
+    public TextureDifferences? Textures { get; init; }
+    /// <summary>For snapshots, the types of composition objects whose number changed; null like <see cref="Textures"/>.</summary>
+    public List<CompositionDifference>? Composition { get; init; }
     /// <summary>For recordings where the time of <see cref="Interval"/> went, for snapshots the elements or visuals.</summary>
     public required List<CompareRow> Rows { get; init; }
     public int Returned => Rows.Count;
@@ -167,6 +171,20 @@ internal sealed record ResourceDifferences(List<ObjectCountDifference> Objects, 
 internal sealed record ObjectCountDifference(string Name, decimal? Created, decimal? Destroyed, decimal? LiveBefore, decimal? LiveAfter);
 
 internal sealed record MemoryDifference(string Name, decimal Before, decimal After, decimal Change, string Unit);
+
+/// <param name="Before">How many textures the app had.</param>
+/// <param name="BeforeBytes">The memory of those whose size is known; null when no size is.</param>
+/// <param name="Largest">The largest changes.</param>
+internal sealed record TextureDifferences(int Before, int After, long? BeforeBytes, long? AfterBytes, int Added, int Removed, int Changed,
+    List<TextureDifference> Largest);
+
+/// <param name="Id">Its ID in <c>--view textures</c>, which says what it is for.</param>
+/// <param name="Change"><c>added</c>, <c>removed</c>, or <c>changed</c>.</param>
+/// <param name="BeforeBytes">Null when it didn't exist, or when its size isn't known.</param>
+internal sealed record TextureDifference(string Id, string Change, int? Width, int? Height, string? Format, long? BeforeBytes, long? AfterBytes);
+
+/// <param name="Type">Null when only DirectComposition's number of the type is known.</param>
+internal sealed record CompositionDifference(string? Type, long? NativeType, long Before, long After);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

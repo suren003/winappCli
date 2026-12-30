@@ -18,7 +18,8 @@ internal sealed partial class PerfCommand
         {
             WriteLine(console, (snapshot.Id is { } id ? $"Snapshot {id} ({snapshot.Name})" : "Snapshot " + snapshot.File) +
                 (snapshot.TimeMs is { } time ? Inv($" at {time:N0} ms") : "") +
-                (snapshot.Nodes is { } nodes ? ": " + Count(nodes, snapshot.Family == "xaml" ? "element" : "visual") : ""));
+                (snapshot.Nodes is { } nodes ? ": " + Count(nodes, snapshot.Family == "xaml" ? "element" : "visual") : "") +
+                (snapshot.Textures is { } textures ? ": " + Textures(textures, snapshot.TextureBytes, snapshot.TexturesWithoutSize) : ""));
         }
         if (result.Node is { } node)
         {
@@ -55,6 +56,13 @@ internal sealed partial class PerfCommand
                 break;
             case "tree-resources" when result.Rows.Count > 0:
                 PrintResourceCounts(console, result);
+                // A WinUI version that names its composition objects also tells which elements use a texture.
+                if (result.Rows[0] is SnapshotTextureRow && result.Rows.OfType<SnapshotCompositionRow>().Any(row => row.Type is not null))
+                {
+                    // Only the snapshots of a recording have textures, so a snapshot's file is in the recording's snapshots folder.
+                    var directory = File.Exists(path) ? Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(path)))! : path;
+                    WriteCommandLine(console, "What the textures are for", ["perf", "analyze", directory, "--view", "textures"]);
+                }
                 break;
         }
         if (result.Rows.Count > 0)
@@ -133,8 +141,27 @@ internal sealed partial class PerfCommand
         static string Reference(SnapshotNodeReference reference) => $"{Named(ShortType(reference.Type), reference.Name)} ({reference.Id})";
     }
 
+    private static string Textures(int count, long? bytes, int? withoutSize) => Count(count, "texture") +
+        (bytes is null ? "" : $", {(withoutSize > 0 ? "at least " : "")}{Kilobytes(bytes)} KB");
+
     private static void PrintResourceCounts(IAnsiConsole console, ProfilerResult result)
     {
+        if (result.Rows.OfType<SnapshotTextureRow>().ToList() is { Count: > 0 } textures)
+        {
+            WriteColumns(console, $"{"Textures",-10}", $"{"size",-14}{"format",-20}{"KB",10}");
+            foreach (var row in textures)
+            {
+                console.WriteLine($"  {row.Id,-8}{Size(row.Width, row.Height),-14}{Cell(row.Format, 20)}{Kilobytes(row.Bytes),10}".TrimEnd());
+            }
+        }
+        if (result.Rows.OfType<SnapshotCompositionRow>().ToList() is { Count: > 0 } composition)
+        {
+            WriteColumns(console, $"{"Composition objects",-44}", $"{"in use",10}");
+            foreach (var row in composition)
+            {
+                console.WriteLine(Inv($"  {Cell(row.Type ?? NativeType(row.NativeType), 42)}{row.Count,10:N0}"));
+            }
+        }
         if (result.Rows.OfType<ResourceCountRow>().ToList() is { Count: > 0 } resources)
         {
             WriteColumns(console, $"{"Objects WinUI has made",-44}", $"{"created",10}{"deleted",10}{"in use",10}");

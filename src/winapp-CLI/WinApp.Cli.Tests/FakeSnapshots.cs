@@ -83,6 +83,37 @@ internal static class FakeSnapshots
           "beforeNote": null, "afterNote": null } }
         """;
 
+    /// <summary>What the recording of a snapshot tells: three textures, one of them with an unknown size, and two types of objects.</summary>
+    public static readonly string Graphics = AddToCounts("""
+        "textures": { "beforeStatus": null, "afterStatus": "available", "note": "The size of 1 of 3 textures isn't known.", "beforeBytes": null, "afterBytes": 9179136, "rows": [
+            { "id": 33, "kind": "Texture2D", "handle": "0x1", "format": "B8G8R8A8_UNORM", "width": 256, "height": 80, "beforeBytes": null, "afterBytes": null, "change": null },
+            { "id": 91, "kind": "Texture2D", "handle": "0x2", "format": "A8_UNORM", "width": 32, "height": 32, "beforeBytes": null, "afterBytes": 4096, "change": null },
+            { "id": 380, "kind": "Texture2D", "handle": "0x3", "format": "B8G8R8A8_UNORM", "width": 2048, "height": 1120, "beforeBytes": null, "afterBytes": 9175040, "change": null } ] },
+        "composition": { "beforeStatus": null, "afterStatus": "available", "note": null, "rows": [
+            { "resourceName": "Native resource type 125", "nativeTypes": [125], "before": null, "after": 6, "delta": null },
+            { "resourceName": "Composition.ContainerVisual", "nativeTypes": [180], "before": null, "after": 207, "delta": null } ] }
+        """);
+
+    /// <summary>The same for a recording without administrator rights, which has no sizes and no composition objects.</summary>
+    public static readonly string GraphicsWithoutAdministrator = AddToCounts("""
+        "textures": { "beforeStatus": null, "afterStatus": "available", "note": "No texture's size is known. Sizes come from the allocation events of Microsoft-Windows-DxgKrnl.", "beforeBytes": null, "afterBytes": null, "rows": [
+            { "id": 33, "kind": "Texture2D", "handle": "0x1", "format": "B8G8R8A8_UNORM", "width": 256, "height": 80, "beforeBytes": null, "afterBytes": null, "change": null } ] },
+        "composition": { "beforeStatus": null, "afterStatus": "noEvents", "note": "The recording has no DirectComposition events of the process up to the snapshot.", "rows": [] }
+        """);
+
+    /// <summary>What the recording tells about two snapshots: in between, a large texture was replaced by a smaller one.</summary>
+    public static readonly string ChangedGraphics = AddToCounts("""
+        "textures": { "beforeStatus": "available", "afterStatus": "available", "note": null, "beforeBytes": 9179136, "afterBytes": 1355776, "rows": [
+            { "id": 412, "kind": "Texture2D", "handle": "0x4", "format": "R8G8B8A8_UNORM", "width": 704, "height": 480, "beforeBytes": null, "afterBytes": 1351680, "change": "added" },
+            { "id": 91, "kind": "Texture2D", "handle": "0x2", "format": "A8_UNORM", "width": 32, "height": 32, "beforeBytes": 4096, "afterBytes": 4096, "change": "unchanged" },
+            { "id": 380, "kind": "Texture2D", "handle": "0x3", "format": "B8G8R8A8_UNORM", "width": 2048, "height": 1120, "beforeBytes": 9175040, "afterBytes": null, "change": "removed" } ] },
+        "composition": { "beforeStatus": "available", "afterStatus": "available", "note": null, "rows": [
+            { "resourceName": "Composition.ColorBrush", "nativeTypes": [13], "before": 11, "after": 12, "delta": 1 },
+            { "resourceName": "Composition.ContainerVisual", "nativeTypes": [180], "before": 207, "after": 207, "delta": 0 } ] }
+        """);
+
+    private static string AddToCounts(string graphics) => NoCounts.Replace("\"resources\": {", graphics + ", \"resources\": {", StringComparison.Ordinal);
+
     /// <summary>
     /// The elements of two snapshots. In between, a text changed, the list lost its first text and got a new item, its last item
     /// went to the front, and a border moved from the button to the list.

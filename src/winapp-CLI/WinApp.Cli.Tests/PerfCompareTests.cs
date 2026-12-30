@@ -332,6 +332,43 @@ public class PerfCompareTests : BaseCommandTests
     }
 
     [TestMethod]
+    public async Task SnapshotsOfOneRecordingShowWhichTexturesCameAndWent()
+    {
+        var folder = Directory.CreateDirectory(Path.Join(Record(), SnapshotFiles.FolderName)).FullName;
+        string[] files = [Path.Join(folder, "one.json"), Path.Join(folder, "two.json")];
+        Array.ForEach(files, file => File.WriteAllText(file, "a snapshot"));
+        _profiler.Answers["snapshot resources"] = _ => FakeProfiler.Json(FakeSnapshots.ChangedGraphics);
+
+        var (code, output) = await CompareAsync(files);
+
+        Assert.AreEqual(0, code);
+        Assert.Contains("""
+            Textures: 2 before (8,964 KB), 2 after (1,324 KB)
+              1 added, 1 removed
+
+             before KB  after KB  Texture
+                 8,960            t380, 2048 x 1120, B8G8R8A8_UNORM, removed
+                           1,320  t412, 704 x 480, R8G8B8A8_UNORM, added
+
+            Composition objects                         before         after      change
+              ColorBrush                                    11            12          +1
+            """.Replace("\r\n", "\n"), output);
+        Assert.AreSequenceEqual(files, _profiler.Runs[^1][2..4]);
+        var part = await QueryAsync(Runs([files[0]], [files[1]]) with { Element = "2", Side = "before" });
+        Assert.IsNull(part.Textures);
+        Assert.IsNull(part.Composition);
+
+        // An app can have hundreds of small textures.
+        var many = string.Concat(Enumerable.Range(1, 22).Select(id =>
+            $$"""{ "id": {{id}}, "width": 32, "height": 32, "beforeBytes": null, "afterBytes": {{id * 1024}}, "change": "added" },"""));
+        const string First = "{ \"id\": 412";
+        _profiler.Answers["snapshot resources"] = _ => FakeProfiler.Json(FakeSnapshots.ChangedGraphics.Replace(First, many + First, StringComparison.Ordinal));
+        output = (await CompareAsync(files)).Output;
+        Assert.Contains("  23 added, 1 removed\n", output);
+        Assert.Contains("                   5  t5, 32 x 32, added\n                      and 4 smaller\n", output);
+    }
+
+    [TestMethod]
     public async Task SnapshotsThatCannotBeComparedAreRefusedWithTheReason()
     {
         var request = Runs([Snapshot("one.json")], [Snapshot("two.json")]);

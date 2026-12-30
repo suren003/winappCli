@@ -110,6 +110,7 @@ The app needs a WinUI version newer than Windows App SDK 2.7.2. If it is older, 
   draws the element again and again. Look for what changes or moves it, such as an animation beside it.
 - `textures` lists the largest textures first, with the elements in them. `bytes` is only there with
   `--profile-mode elevated`. Don't add the sizes up; the textures may not have existed at the same time.
+  For the memory at one moment, use a snapshot and `--view tree-resources`.
 - `--element o20` or `--id t374` lists when an element used a texture, and `endReason` why it ended.
 - `animations` lists the storyboards that still ran when the recording ended. `--id a1` returns what one
   animates and its events. The recording can't prove which storyboard keeps the UI thread busy, so
@@ -135,6 +136,9 @@ winapp perf analyze .\tree.json --view tree --json
   match. There can be thousands: use `--type`, `--filter <x:Name>`, or `--element <row id>`, which adds
   the properties in `node`, before you follow `nextOffset`.
 - The numbers of the elements are only valid in their snapshot. They aren't the IDs of other views.
+- `--view tree-resources` lists the textures and composition objects the app had when the snapshot was
+  taken. It needs the ended recording around the snapshot, and `--profile-mode elevated` for the sizes.
+  `snapshot.textureBytes` is the sum of the known ones, `texturesWithoutSize` counts the others.
 - The UI thread waits about 50 ms per 1,000 elements. Take snapshots outside of the marked range.
 - `--every <seconds> --count <number>` takes several. If the app closes earlier, the exit code is 1,
   the error code `partial_data`, and `snapshots[]` has those that were saved.
@@ -159,7 +163,8 @@ winapp perf compare .\before.json .\after.json --json
 - Two snapshot files must be from the same run of the app. `changes` has the counts. In `rows`, an
   added or removed element stands for everything inside it (`inside`). `replaced` means another
   object at the same place: a control was then created again, for other types it says nothing.
-  `--element <row id> --side before` or `after` shows one element.
+  `--element <row id> --side before` or `after` shows one element. Snapshots of one recording also have
+  `textures` and `composition`, which tell what came and went.
 
 ## Elements and events in the recording
 

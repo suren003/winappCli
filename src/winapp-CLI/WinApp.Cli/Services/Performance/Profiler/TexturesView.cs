@@ -13,6 +13,8 @@ namespace WinApp.Cli.Services.Performance.Profiler;
 /// </summary>
 internal static class TexturesView
 {
+    internal const string NoMemory = "Only recordings made as administrator tell how much memory a texture takes.";
+
     private const string Surfaces = "surfaces";
     private const string Shared = "shared";
     private const int MaximumElements = 10;
@@ -54,7 +56,9 @@ internal static class TexturesView
             return new() { Rows = [], Unavailable = missing };
         }
         return options is { Id: { } id, Element: null }
-            ? throw new ArgumentException($"No recorded {(surfaces ? "surface" : "texture")} is {id}. List the textures with --view textures.")
+            ? throw new ArgumentException(surfaces
+                ? $"No recorded surface is {id}. List the surfaces of an element with --family surfaces --element."
+                : $"The recording doesn't say which elements use texture {id}. --view textures lists the textures whose elements are known.")
             : new() { Rows = [] };
     }
 
@@ -77,7 +81,7 @@ internal static class TexturesView
             Limitations =
             [
                 "The app didn't necessarily have all of them at the same time, so their sum isn't its texture memory.",
-                .. NoMemory(textures.Rows.Select(texture => texture.AllocationBytes)),
+                .. MissingMemory(textures.Rows.Select(texture => texture.AllocationBytes)),
             ],
         };
     }
@@ -120,7 +124,7 @@ internal static class TexturesView
             Limitations =
             [
                 "A texture can hold several elements, so don't add up the memory of these rows.",
-                .. NoMemory(uses.Rows.Select(use => use.AllocationBytes)),
+                .. MissingMemory(uses.Rows.Select(use => use.AllocationBytes)),
             ],
         };
     }
@@ -160,9 +164,7 @@ internal static class TexturesView
         JsonTypeInfo<RowsAnswer<T>> type, CancellationToken token) =>
         session.AskAsync("gpu", ["--view", view, .. options], type, null, token);
 
-    private static IEnumerable<string> NoMemory(IEnumerable<long?> sizes) => sizes.All(size => size is null)
-        ? ["Only recordings made as administrator tell how much memory a texture takes."]
-        : [];
+    private static string[] MissingMemory(IEnumerable<long?> sizes) => sizes.All(size => size is null) ? [NoMemory] : [];
 
     /// <summary>The element, with the ID that <c>--view objects</c> has for it; null when WinUI didn't tell which one it was.</summary>
     private static ElementReference? Element(long? objectId, string? address, string? type, string? name, int? surfaces = null) =>

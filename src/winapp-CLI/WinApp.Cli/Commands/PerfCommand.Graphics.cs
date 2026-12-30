@@ -86,8 +86,7 @@ internal sealed partial class PerfCommand
         WriteColumns(console, "Textures".PadRight(width + 2), $"{"size",-14}{"format",-20}{"KB",9}{"elements",10}{"surfaces",10}");
         foreach (var row in rows)
         {
-            var size = row.Bytes is { } bytes ? (bytes / 1024d).ToString("N0", CultureInfo.InvariantCulture) : "";
-            console.WriteLine(Inv($"  {row.Id!.PadRight(width)}{Size(row.Width, row.Height),-14}{Cell(row.Format, 20)}{size,9}{row.ElementCount,10:N0}{row.SurfaceCount,10:N0}"));
+            console.WriteLine(Inv($"  {row.Id!.PadRight(width)}{Size(row.Width, row.Height),-14}{Cell(row.Format, 20)}{Kilobytes(row.Bytes),9}{row.ElementCount,10:N0}{row.SurfaceCount,10:N0}"));
             var elements = row.Elements.Take(3)
                 .Select(element => Element(element) + (element.Surfaces > 1 ? Inv($" x{element.Surfaces:N0}") : "")).ToList();
             if (elements.Count > 0)
@@ -180,4 +179,6 @@ internal sealed partial class PerfCommand
     }
 
     private static string Size(int? width, int? height) => width is null || height is null ? "" : Inv($"{width} x {height}");
+
+    private static string Kilobytes(long? bytes) => bytes is { } known ? (known / 1024d).ToString("N0", CultureInfo.InvariantCulture) : "";
 }
