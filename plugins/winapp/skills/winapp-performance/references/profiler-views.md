@@ -1,7 +1,8 @@
 # Explain a slow launch or frame
 
 These `perf analyze` views use WinUI Profiler. They answer what the other views can't: which launch
-step was slow, where all the time of one frame went, and which functions used the CPU.
+step was slow, where all the time of one frame went, which functions used the CPU, and what the UI
+thread waited for.
 
 ## Before the first query
 
@@ -69,6 +70,28 @@ winapp perf analyze .\traces\startup --view dlls --json
   puts the highest first, and `--filter` takes a part of the path.
 - These times come from one sample per millisecond. Don't draw conclusions from a few milliseconds.
   Time that a thread waits isn't in them.
+
+## Waits
+
+A large `cpu.notRunningMs` in `explain --id` means that the UI thread waited. Record with
+`--profile-waits`, or `--waits` for `perf start`. That includes the functions, needs one UAC prompt,
+and stops after 10 seconds unless you set a duration. Then ask about one frame or region:
+
+```powershell
+winapp perf analyze .\traces\startup --view waits --id r1106 --json
+```
+
+- Each row is one place where the thread waited. `name` and `module` are the app's function that led
+  to it or, without one, the DLL that waited. `waitedFor` says what ended it.
+- `longest` describes the longest of the row's waits: `wokenBy` is the thread and function that ended
+  it, and `stack` has the calls around it, innermost first.
+- `waitedFor: "another thread of the app"` means that the UI thread blocked on the app's own work, such
+  as `Task.Result` or a lock. Report both functions.
+- `waits.readyMs` is time in which the thread could run but all processors were busy. The app's code
+  didn't wait then.
+- A click or timer handler that blocks the UI thread is in no frame or region. `explain` without `--id`
+  then has the time in `limitations`, with the `--thread`, `--from-ms`, and `--to-ms` to use instead of
+  `--id` with `waits` and `cpu`.
 
 ## Elements and events
 

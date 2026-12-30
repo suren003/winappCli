@@ -329,6 +329,9 @@ internal sealed class ProfilerSession : IAsyncDisposable
 
     public bool StillRecording => !Capture.Finalized;
 
+    /// <summary>Whether the events themselves are there, and not only the session that was read from them.</summary>
+    public bool HasTrace => StillRecording || Capture.TraceFiles.Any(name => File.Exists(Path.Join(Capture.Directory, name)));
+
     public string LaunchStepsPath => Path.Join(_folder, PerfLaunchSteps.FileName);
 
     public double ToCapture(double sessionMs) => sessionMs + _offsetMs;
@@ -347,6 +350,15 @@ internal sealed class ProfilerSession : IAsyncDisposable
 
     /// <summary>What tells the app's own functions from others. Only recordings with CPU samples or DLL loads have it.</summary>
     public async Task<AppCode> AppCodeAsync(CancellationToken token) => _appCode ??= await AppCode.ReadAsync(this, token);
+
+    /// <summary>Tells the user what takes time. With <c>--json</c> nobody reads it.</summary>
+    public void Report(string text)
+    {
+        if (!_json)
+        {
+            Console.Error.WriteLine(text);
+        }
+    }
 
     /// <summary>Runs a profiler command on the session.</summary>
     /// <param name="keepAs">The file name, without extension, under which the capture keeps the answer; null to ask every time.</param>

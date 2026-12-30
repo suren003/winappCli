@@ -58,9 +58,9 @@ internal sealed partial class PerfCommand : Command, IShortDescription
             Subcommands.Add(command);
         }
 
-        var analyze = new Command("analyze", "Answer questions about a recording from its capture directory. The answers are kept there, and the ETL files stay as they are. The views launch, explain, cpu, dlls, regions, objects, and raw-events use WinUI Profiler, which winapp builds once after you allow it. A partial answer returns a nonzero exit code.");
+        var analyze = new Command("analyze", "Answer questions about a recording from its capture directory. The answers are kept there, and the ETL files stay as they are. The views launch, explain, cpu, waits, dlls, regions, objects, and raw-events use WinUI Profiler, which winapp builds once after you allow it. A partial answer returns a nonzero exit code.");
         var directory = new Argument<string>("directory") { Description = "Capture directory containing capture.json and its ETL files." };
-        var view = new Option<string>("--view") { Description = "summary, parsing, elements, element, frames, hotspots, events, calls, call, gc, resources, or components (Microsoft.UI.Reactor apps). These use WinUI Profiler: launch, explain, cpu, dlls, regions, objects, or raw-events.", DefaultValueFactory = _ => "summary" };
+        var view = new Option<string>("--view") { Description = "summary, parsing, elements, element, frames, hotspots, events, calls, call, gc, resources, or components (Microsoft.UI.Reactor apps). These use WinUI Profiler: launch, explain, cpu, waits, dlls, regions, objects, or raw-events.", DefaultValueFactory = _ => "summary" };
         var limit = new Option<int>("--limit") { Description = "Rows per page, 1-100. The default for --view launch, and for --view cpu with --depth or --filter, is 100.", DefaultValueFactory = _ => 10 };
         var offset = new Option<int>("--offset") { Description = "Zero-based row offset.", DefaultValueFactory = _ => 0 };
         var maxBytes = new Option<int>("--max-bytes") { Description = "Whole JSON response byte budget, 4096-1048576.", DefaultValueFactory = _ => 16384 };
@@ -68,7 +68,7 @@ internal sealed partial class PerfCommand : Command, IShortDescription
         var to = new Option<double?>("--to-ms") { Description = "Range end relative to capture readiness." };
         var fromMarker = new Option<string?>("--from-marker") { Description = "Range start at a recorded marker." };
         var toMarker = new Option<string?>("--to-marker") { Description = "Range end at a recorded marker." };
-        var elementId = new Option<string?>("--id") { Description = "ID from this capture: an element for --view element, a call for --view call, a frame (c11) or region (r262) for --view explain, cpu, or raw-events, a region for --view regions, an object (o17) for --view objects, or optionally an interval for --view gc." };
+        var elementId = new Option<string?>("--id") { Description = "ID from this capture: an element for --view element, a call for --view call, a frame (c11) or region (r262) for --view explain, cpu, waits, or raw-events, a region for --view regions, an object (o17) for --view objects, or optionally an interval for --view gc." };
         var type = new Option<string?>("--type") { Description = "Part of an observed type name for --view elements, element, or objects." };
         var elementFilter = new Option<string?>("--element") { Description = "Trace-local element ID for --view events, or an element's address in the app, such as 0x22E82A10B40, for --view objects." };
         var filter = new Option<string?>("--filter") { Description = "Part of a function's name for --view cpu, to see what called it and what it called; of a DLL's path for --view dlls; of an x:Name for --view objects; or of an event name for --view raw-events." };
@@ -78,7 +78,7 @@ internal sealed partial class PerfCommand : Command, IShortDescription
         var sort = new Option<string>("--sort") { Description = "Ranking: self, inclusive, or count for summary/elements/components; self or inclusive for cpu; disk-reads for dlls; duration for gc.", DefaultValueFactory = _ => "self" };
         var depth = new Option<int?>("--depth") { Description = "Expansion depth, 0-4 for --view call (default 2) and element (default 0), which show instrumented operations. 1-64 for --view cpu, to see its functions as a tree of calls." };
         var family = new Option<string?>("--family") { Description = "Exact operation family for --view calls, for example layout, frames, composition, input, or initialization; element or visual for --view objects; xaml, composition, or other for --view raw-events." };
-        var symbols = new Option<bool>("--symbols") { Description = "Download the names of Windows, WinUI, and .NET functions for --view cpu and for explain --id from the Microsoft Symbol Server, and look for the app's own symbol files (PDBs) next to its exe. The capture keeps the names." };
+        var symbols = new Option<bool>("--symbols") { Description = "Download the names of Windows, WinUI, and .NET functions for --view cpu, waits, and explain --id from the Microsoft Symbol Server, and look for the app's own symbol files (PDBs) next to its exe. The capture keeps the names." };
         var symbolPath = new Option<string?>("--symbol-path") { Description = "Folders or symbol servers with more symbol files, separated by semicolons. Also works without --symbols, and then downloads nothing from Microsoft." };
         var minFrameMs = new Option<double?>("--min-frame-ms") { Description = "Minimum complete Frame or Reactor render-pass duration for --view hotspots (default: 16.67 ms), or minimum duration to list for --view explain (default: 0)." };
         analyze.Arguments.Add(directory);

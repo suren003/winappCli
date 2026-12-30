@@ -2432,7 +2432,8 @@ prompt. See the [performance guide](guides/winui-performance.md) for the
 complete start/mark/stop/query workflow and interpretation limits.
 
 Use `--view launch` to find the slowest step of a launch, `--view explain` to see where
-the time of one frame went, and `--view cpu` to see which functions used the CPU. See
+the time of one frame went, `--view cpu` to see which functions used the CPU, and
+`--view waits` to see what the UI thread waited for. See
 [Explain a slow WinUI launch or frame](guides/winui-profiler-views.md).
 
 ### ui

@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
 // Licensed under the MIT License.
 
+using System.Globalization;
+
 namespace WinApp.Cli.Services.Performance.Profiler;
 
 /// <summary>The frames and regions that took longest or, with <c>--id</c>, where the time of one of them went.</summary>
@@ -33,16 +35,47 @@ internal static class ExplainView
         var range = ProfilerQuery.SelectedRange(session.Capture, options, session.Whole);
         var frames = await ProfilerFrames.ReadAsync(session, token);
         var regions = (await ProfilerIntervals.InterestingAsync(session, token)).Where(row => row.Type == "Region");
+        var rows = frames.Select(frame => ProfilerIntervals.Row(session, frame))
+            .Concat(regions.Select(region => ProfilerIntervals.Row(session, region, frames)))
+            .Where(row => ProfilerIntervals.IsSelected(row, options, range))
+            .ToList();
+        const string Durations = "Durations are elapsed time on the UI thread, not CPU time. A region includes its frame and the time before it.";
         return new()
         {
-            Rows = [.. frames.Select(frame => ProfilerIntervals.Row(session, frame))
-                .Concat(regions.Select(region => ProfilerIntervals.Row(session, region, frames)))
-                .Where(row => ProfilerIntervals.IsSelected(row, options, range) && (row.DurationMs ?? 0) >= (options.MinFrameMs ?? 0))
+            Rows = [.. rows.Where(row => (row.DurationMs ?? 0) >= (options.MinFrameMs ?? 0))
                 .OrderByDescending(row => row.DurationMs)
                 .ThenBy(row => row.FromMs)],
             Range = range,
-            Limitations = ["Durations are elapsed time on the UI thread, not CPU time. A region includes its frame and the time before it."],
+            Limitations = Unlisted(session.Capture, options, range, rows) is { } unlisted ? [Durations, unlisted] : [Durations],
         };
+    }
+
+    /// <summary>
+    /// How to look into the longest time the window didn't respond without frames or regions to explain it. WinUI has no
+    /// events for clicks and timers, so a handler that blocks the UI thread isn't in the list.
+    /// </summary>
+    private static string? Unlisted(PerfCaptureDocument capture, PerfQueryOptions options, PerfRange range, List<IntervalRow> rows)
+    {
+        var delay = PerfWindowExperienceBuilder.Create(capture, range).ResponseDelays.Find(delay =>
+            delay.ThreadId is { } thread && (options.Thread ?? thread) == thread &&
+            PerfAnalyzer.Union(rows.Where(row => row.ThreadId == thread)
+                .Select(row => (Start: Math.Max(row.FromMs ?? range.FromMs, delay.FromMs), End: Math.Min(row.ToMs ?? range.ToMs, delay.ToMs)))
+                .Where(time => time.End > time.Start)) < delay.DurationMs / 2);
+        if (delay is null)
+        {
+            return null;
+        }
+        var what = string.Create(CultureInfo.InvariantCulture, $"The window didn't respond from {delay.FromMs:F0} to {delay.ToMs:F0} ms. ") +
+            "Most of that time is in no frame or region, as when a click handler blocks the UI thread. ";
+        if (capture.Stacks != PerfStackModes.All)
+        {
+            return what + CpuView.NotRecorded;
+        }
+        // The window is asked four times a second, so it was blocked before the first question that got no answer.
+        var from = Math.Max(Math.Ceiling(range.FromMs), Math.Floor(delay.FromMs) - PerfWindowEvidence.CadenceMs - PerfWindowEvidence.TimeoutMs);
+        var to = Math.Min(Math.Floor(range.ToMs), Math.Ceiling(delay.ToMs) + PerfWindowEvidence.TimeoutMs);
+        return what + string.Create(CultureInfo.InvariantCulture,
+            $"To see what ran, use --view cpu{(capture.Waits == true ? " or --view waits" : "")} with --thread {delay.ThreadId} --from-ms {from} --to-ms {to}.");
     }
 
     private static async Task<ProfilerFindings> ReadOneAsync(ProfilerSession session, PerfQueryOptions options, string id, CancellationToken token)
@@ -89,6 +122,12 @@ internal static class ExplainView
                 limitations.Add("Some samples are missing from the recording, so these times can be too low. --view cpu says why.");
             }
             limitations.AddRange(ProfilerSymbols.Hints(options, own.Concat(hottest).Select(function => (function.Module, function.Name))));
+            if (cpu.NotObservedRunningMilliseconds >= Math.Max(5, elapsed / 5))
+            {
+                limitations.Add(session.Capture.Waits == true
+                    ? $"To see what the thread waited for, use --view waits --id {row.Id}."
+                    : WaitsView.NotRecorded);
+            }
         }
         else
         {

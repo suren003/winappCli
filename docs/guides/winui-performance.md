@@ -245,9 +245,9 @@ Replace element and event IDs with IDs from your results.
 | `resources` | Process CPU counters, private bytes, working set, thread count, and handle count, in time order |
 | `components` | Microsoft.UI.Reactor components ranked by exclusive time, with render counts and reasons; see [Find expensive Reactor components](#find-expensive-reactor-components) |
 
-To see the steps of a launch, where the time of one frame went, or which functions used the CPU,
-use the views `launch`, `explain`, `cpu`, `dlls`, `regions`, `objects`, and `raw-events`. They
-need WinUI Profiler, which winapp offers to set up; see
+To see the steps of a launch, where the time of one frame went, which functions used the CPU, or
+what the UI thread waited for, use the views `launch`, `explain`, `cpu`, `waits`, `dlls`, `regions`,
+`objects`, and `raw-events`. They need WinUI Profiler, which winapp offers to set up; see
 [Explain a slow WinUI launch or frame](winui-profiler-views.md).
 
 All views in the table accept `--from-ms` and `--to-ms`. `--thread` selects the UI thread for
@@ -555,9 +555,10 @@ composition work, GPU execution, displayed FPS, or input-to-display latency.
 - Independent compositor scrolling may produce little layout activity. Missing
   layout or realization events do not prove smooth scrolling or broken
   virtualization. Which functions the threads run is recorded only
-  [on request](#record-functions-dll-loads-and-hard-page-faults), and has
-  [its own view](winui-profiler-views.md#find-the-functions-that-use-the-cpu).
-  Kernel waits and GPU attribution are not captured.
+  [on request](#record-functions-dll-loads-and-hard-page-faults); see
+  [Find the functions that use the CPU](winui-profiler-views.md#find-the-functions-that-use-the-cpu)
+  and [Find out what the UI thread waited for](winui-profiler-views.md#find-out-what-the-ui-thread-waited-for).
+  GPU attribution is not captured.
 - Element IDs and pointers are valid only within this capture. Source, names and
   parent relationships exist only where emitted; they are not a complete visual
   tree or a mapping to UI Automation IDs. Attaching after creation often leaves

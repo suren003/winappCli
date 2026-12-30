@@ -110,8 +110,9 @@ winapp perf analyze .\traces\startup --view cpu --id c11 --depth 10
   not those of your app.
 
 Without `--id`, `cpu` covers all threads and the whole recording. `--thread` or a time range
-narrows it. A thread that waits doesn't run, so waiting doesn't appear here. A call shorter than
-a millisecond can be missing.
+narrows it. A thread that waits doesn't run, so
+[waiting](#find-out-what-the-ui-thread-waited-for) doesn't appear here. A call shorter than a
+millisecond can be missing.
 
 ### Get function names
 
@@ -125,6 +126,70 @@ C# functions have their names in the recording. Other code needs symbol files:
 
 The names stay with the recording, so the next question doesn't need the option again. Functions
 without a name are counted together and shown as their DLL, such as `DWrite.dll (no symbols)`.
+
+## Find out what the UI thread waited for
+
+```powershell
+winapp run . --profile .\traces\startup --profile-waits --detach
+winapp perf analyze .\traces\startup --view explain
+winapp perf analyze .\traces\startup --view waits --id r1106
+```
+
+When `explain --id` shows that the UI thread was **not running** for much of a frame or region, it
+waited. The `waits` view shows where, for how long, and for what:
+
+```text
+Region r1106, Frame::Navigating: 531.9 ms on UI thread 5676
+  Running on the CPU                               152.7    29%
+  Waiting                                          378.5    71%
+  Ready, but no CPU was free                         0.8     0%
+
+Where the thread waited                               ms          times
+  WaitLab.OrdersPage.LoadOrders                    190.4    36%       2
+    for another thread of the app, the longest one until it ran WaitLab.OrderStore.ReadAllAsync
+  WaitLab.OrderCache.Totals                        105.0    20%       2
+    for another thread of the app, the longest one until it ran WaitLab.OrderCache.Refresh
+  WaitLab.Retry.WaitBeforeRetry                     62.8    12%       1
+    for a sleep to end
+```
+
+This page took half a second to open, but the UI thread worked for less than a third of that time.
+`LoadOrders` blocks the thread until a background task has read the orders, `Totals` waits for a
+lock that `Refresh` holds, and `WaitBeforeRetry` sleeps. With `await` instead, the app would keep
+responding.
+
+- A wait is listed under your function that led to it. If none did, it's listed under the DLL that
+  waited, such as `Microsoft.UI.Xaml.dll`.
+- **until it ran** names the function in which the other thread ended the wait.
+- **Ready, but no CPU was free** is time in which the UI thread could run, but other threads used
+  all processors.
+- `--json` also has the calls around the longest wait of each row.
+
+`--profile-waits` records the functions and DLLs too, so the other views on this page also work. It
+needs administrator approval and stops after 10 seconds unless you add `--profile-duration-sec`,
+because it notes each switch between threads. For a running app, use
+`winapp perf start --app MyWinUIApp --waits --output .\traces\scroll`.
+
+The first answer about a frame, region, or time range takes some seconds. The recording keeps it.
+
+### Find out what blocked a click
+
+WinUI has no event for a click or a timer, so a handler that blocks the UI thread is in no frame or
+region. `explain` then says when the window didn't respond, and how to look into that time:
+
+```text
+The window didn't respond from 8503 to 8846 ms. Most of that time is in no frame
+or region, as when a click handler blocks the UI thread. To see what ran, use
+--view cpu or --view waits with --thread 41504 --from-ms 8152 --to-ms 8946.
+```
+
+`waits` accepts a time range instead of `--id`, for any thread. In this app, the click handler called
+`WaitForCache`, which waited for a lock that `RefreshCache` held:
+
+```text
+  CppWinUIApp.exe!Prices::WaitForCache              92.6    12%       1
+    for another thread of the app, until it ran CppWinUIApp.exe!Prices::RefreshCache
+```
 
 ## See which DLLs were loaded
 
@@ -152,6 +217,7 @@ their path.
 | `launch` | Which step of the launch took longest? Needs `--profile-mode elevated`, which records from the start | |
 | `explain` | Which frames and regions took longest, and where did the time of one go? | `--id`, `--min-frame-ms`, `--symbols`, `--symbol-path` |
 | `cpu` | Which functions used the CPU, who called them, and what did they call? Needs `--profile-stacks all` | `--id`, `--thread`, `--sort`, `--filter`, `--depth`, `--symbols`, `--symbol-path` |
+| `waits` | Where did a thread wait, for how long, and for what? Needs `--profile-waits` | `--id`, `--thread`, `--symbols`, `--symbol-path` |
 | `dlls` | Which DLLs were loaded, and when? Needs `--profile-stacks all` | `--filter`, `--sort disk-reads` |
 | `regions` | Which operations ran in each region? | `--id` |
 | `objects` | Which elements and visuals does the recording mention, and what happened to one? | `--type`, `--filter`, `--family element` or `visual`, `--id`, `--element` |
@@ -199,9 +265,10 @@ folder. That takes a few seconds; later questions use the folder. winapp creates
 you delete it.
 
 To let someone else look at a recording, send `capture.json` and the `profiler` folder without
-`trace.etl`. All views on this page work on the copy. Look through it first: like `trace.etl`,
-the folder contains texts from your app, such as labels, item names, and text typed into
-text boxes, and the names of the folders your app and its DLLs were in.
+`trace.etl`. The views on this page work on the copy, `waits` only for what you already asked
+about. Look through it first: like `trace.etl`, the folder contains texts from your
+app, such as labels, item names, and text typed into text boxes, and the names of the folders your
+app and its DLLs were in. The answers of `waits` also name other programs the app waited for.
 
 ## Troubleshooting
 
@@ -211,6 +278,7 @@ text boxes, and the names of the folders your app and its DLLs were in.
 | A launch step is listed under "Not in this recording" | The app didn't reach it before the recording ended, or its WinUI version doesn't report it |
 | `explain --id` says that a frame was already running | The recording began in the middle of that frame. Choose another one |
 | `cpu` or `dlls` says that nothing was recorded | Record again with `--profile-stacks all` |
+| `waits` says that the recording has no thread waits | Record again with `--profile-waits` |
 | Functions are listed as "(no symbols)" or "unknown code" | See [Get function names](#get-function-names). C# code is "unknown" when the recording lost the names, or when another tool made the recording without them |
 | The answer says that events are missing | The recording lost events or has more than WinUI Profiler keeps. Record a shorter scenario |
 | "WinUI Profiler could not be built" | The message names what is missing. Install it and run the command again |

@@ -24,6 +24,7 @@ internal sealed class ProfilerResult
     public LaunchSummary? Launch { get; init; }
     public ExplainSummary? Explain { get; init; }
     public CpuSummary? Cpu { get; init; }
+    public WaitsSummary? Waits { get; init; }
     /// <summary>The object whose events the rows are.</summary>
     public ObjectRow? Object { get; init; }
     public required List<ProfilerRow> Rows { get; init; }
@@ -68,6 +69,35 @@ internal sealed record CpuSummary(int? ThreadId, long Samples, double? Ms, doubl
 /// <param name="Percent">Of the CPU time of all threads.</param>
 internal sealed record ThreadCpu(int ThreadId, bool? UiThread, double? Ms, double? Percent);
 
+/// <summary>What a thread did in one frame, one region or a time range. The four times add up to the duration.</summary>
+/// <param name="Id">Null for a time range.</param>
+/// <param name="ReadyMs">The time the thread could have run, but no CPU was free.</param>
+/// <param name="UnknownMs">The time the recording has nothing about; null when it has all.</param>
+/// <param name="Count">How often the thread waited.</param>
+/// <param name="Steps">The WinUI steps in which it waited longest.</param>
+/// <param name="CriticalPath">Null in public builds of WinUI Profiler, which can't tell it.</param>
+internal sealed record WaitsSummary(string? Id, string Kind, string Name, int ThreadId, double FromMs, double ToMs, double DurationMs,
+    double RunningMs, double ReadyMs, double WaitingMs, double? UnknownMs, int Count, List<WaitingStep> Steps, List<CriticalPathStep>? CriticalPath);
+
+/// <param name="Percent">Of the whole duration.</param>
+internal sealed record WaitingStep(string Name, string? Provider, double WaitingMs, double? Percent);
+
+/// <summary>What the frame or region had to wait for, across threads and programs.</summary>
+/// <param name="Depth">The steps after it with a higher depth are parts of it.</param>
+internal sealed record CriticalPathStep(int Depth, string Kind, string Description, int? ProcessId, int? ThreadId, double FromMs, double Ms);
+
+/// <param name="Name">Null for a function without a name.</param>
+internal sealed record StackFunction(string? Name, string Module);
+
+/// <summary>The thread that ended a wait.</summary>
+/// <param name="Name">For a thread of the app, the function in which it did.</param>
+internal sealed record WaitWaker(int ProcessId, string? Process, int? ThreadId, string? Name, string? Module);
+
+/// <param name="WaitReason">Windows' own name for what kind of wait it was.</param>
+/// <param name="WokenBy">Null when a timer or a device ended the wait.</param>
+/// <param name="Stack">The functions around the one the row names, the innermost first.</param>
+internal sealed record LongestWait(double FromMs, double Ms, string? WaitReason, WaitWaker? WokenBy, List<StackFunction> Stack);
+
 [JsonDerivedType(typeof(LaunchStepRow))]
 [JsonDerivedType(typeof(IntervalRow))]
 [JsonDerivedType(typeof(StepTimeRow))]
@@ -77,6 +107,7 @@ internal sealed record ThreadCpu(int ThreadId, bool? UiThread, double? Ms, doubl
 [JsonDerivedType(typeof(DllRow))]
 [JsonDerivedType(typeof(FunctionRow))]
 [JsonDerivedType(typeof(CallRow))]
+[JsonDerivedType(typeof(WaitRow))]
 internal abstract record ProfilerRow(
     [property: JsonPropertyOrder(-2)] string? Id,
     [property: JsonPropertyOrder(-1)] string Kind);
@@ -132,8 +163,20 @@ internal sealed record FunctionRow(string? Name, string Module, double? SelfMs, 
 internal sealed record CallRow(string Kind, int Depth, string? Name, string Module, double? Ms, double? Percent, double? SelfMs, bool? More)
     : ProfilerRow(null, Kind);
 
+/// <summary>All waits of the UI thread in one function for the same kind of thing.</summary>
+/// <param name="Name">The app's function that led to the waits. Without one, the function of the DLL that waited; null when it has no name.</param>
+/// <param name="WaitedFor">In words, for example <c>another thread of the app</c>.</param>
+/// <param name="Percent">Of the whole duration.</param>
+internal sealed record WaitRow(string? Name, string Module, string WaitedFor, double Ms, double? Percent, int Count, LongestWait Longest)
+    : ProfilerRow(null, "wait");
+
+/// <summary>An answer of <c>--view waits</c> as the capture keeps it.</summary>
+/// <param name="SymbolPath">Where the names of functions were looked up.</param>
+internal sealed record KeptWaits(string? SymbolPath, DateTime FinishedUtc, WaitsSummary Summary, List<WaitRow> Rows, string[] Limitations);
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(ProfilerResult))]
+[JsonSerializable(typeof(KeptWaits))]
 [JsonSerializable(typeof(string))]
 internal sealed partial class ProfilerResultContext : JsonSerializerContext;

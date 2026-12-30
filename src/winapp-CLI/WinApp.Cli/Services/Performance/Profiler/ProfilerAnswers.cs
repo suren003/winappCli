@@ -132,6 +132,32 @@ internal sealed record CpuFunctionCalls(List<CpuFunction> Matches, CpuFunction? 
 /// <param name="Failed">Files whose symbol file was found but couldn't be read.</param>
 internal sealed record SymbolizeAnswer(int Modules, int Resolved, int NotFound, int Failed);
 
+/// <param name="CriticalPath">Only profiler builds with a module that isn't public can tell it.</param>
+internal sealed record LatencyAnswer(LatencyCpu CpuPrecise, LatencyPath? CriticalPath);
+
+/// <param name="ReadyMilliseconds">The time the thread could have run, but no CPU was free.</param>
+/// <param name="Availability"><c>Available</c>, <c>Partial</c> or <c>Unavailable</c>.</param>
+/// <param name="Note">What the recording lacks.</param>
+internal sealed record LatencyCpu(double RunningMilliseconds, double ReadyMilliseconds, double WaitingMilliseconds,
+    double UnknownMilliseconds, List<LatencySegment> Segments, string? Availability = null, string? Note = null);
+
+/// <summary>A time in which the thread was in one state. Functions are <c>Module!Function</c>, the innermost first.</summary>
+/// <param name="State"><c>Running</c>, <c>Ready</c>, <c>Waiting</c> or <c>Unknown</c>.</param>
+/// <param name="StartMilliseconds">From the start of the frame or region.</param>
+/// <param name="WaitReason">Windows' own name for what kind of wait it was.</param>
+/// <param name="ReadyingProcessId">The process of the thread that ended the wait.</param>
+/// <param name="ReadyingByInterrupt">Whether a device or a timer ended it while that thread happened to run; null when unknown.</param>
+/// <param name="SwitchInStack">The functions the thread was in while it waited.</param>
+internal sealed record LatencySegment(string State, double StartMilliseconds, double DurationMilliseconds, string? WaitReason,
+    int? ReadyingProcessId, int? ReadyingThreadId, string? ReadyingProcessName, bool? ReadyingByInterrupt, List<string>? SwitchInStack,
+    List<string>? ReadyingStack);
+
+internal sealed record LatencyPath(List<LatencyPathNode> Nodes);
+
+/// <param name="StartMilliseconds">From the start of the frame or region.</param>
+internal sealed record LatencyPathNode(string Kind, string Description, int? ProcessId, int? ThreadId, double StartMilliseconds,
+    double EndMilliseconds, List<LatencyPathNode> Children);
+
 // A call tree nests two JSON levels for each call.
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true, MaxDepth = 1024,
     NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals)]
@@ -147,5 +173,6 @@ internal sealed record SymbolizeAnswer(int Modules, int Resolved, int NotFound, 
 [JsonSerializable(typeof(DllsAnswer))]
 [JsonSerializable(typeof(CpuAnswer))]
 [JsonSerializable(typeof(SymbolizeAnswer))]
+[JsonSerializable(typeof(LatencyAnswer))]
 [JsonSerializable(typeof(SymbolSearch))]
 internal sealed partial class ProfilerAnswersContext : JsonSerializerContext;

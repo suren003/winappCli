@@ -85,6 +85,11 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
             throw new ProfilerException(ProfilerException.Unavailable, $"WinUI Profiler could not be started: {ex.Message}", ex);
         }
         token.ThrowIfCancellationRequested();
+        if (result.ExitCode == 3 && !string.IsNullOrWhiteSpace(result.StandardOutput))
+        {
+            // The answer says which data the recording lacks.
+            return result.StandardOutput;
+        }
         if (result.ExitCode == 0)
         {
             if (!json && progress is null && result.StandardError.Trim() is { Length: > 0 } notes)

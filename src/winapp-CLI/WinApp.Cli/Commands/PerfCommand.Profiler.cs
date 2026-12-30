@@ -48,6 +48,9 @@ internal sealed partial class PerfCommand
             case "cpu" when result.Cpu is { } cpu:
                 PrintCpu(console, result, cpu);
                 break;
+            case "waits" when result.Waits is { } waits:
+                PrintWaits(console, result, waits);
+                break;
             case "dlls" when result.Unavailable is null:
                 PrintDlls(console, result);
                 break;
@@ -72,7 +75,7 @@ internal sealed partial class PerfCommand
         {
             console.WriteLine(reason);
         }
-        else if (result.Rows.Count == 0)
+        else if (result.Rows.Count == 0 && result.Waits is not { Count: 0 })
         {
             console.WriteLine("  Nothing in this recording matches.");
         }
@@ -110,13 +113,8 @@ internal sealed partial class PerfCommand
         var what = explained.Kind == "frame"
             ? explained.FirstFrame == true ? $"Frame {explained.Id}, the first frame" : $"Frame {explained.Id}"
             : $"Region {explained.Id}, {explained.Name}";
-        console.WriteLine(Inv($"{what}: {explained.DurationMs:N1} ms on UI thread {explained.ThreadId}"));
-        if (explained.Cpu is { RunningMs: { } running, NotRunningMs: { } notRunning })
-        {
-            console.WriteLine($"  {Cell("Running on the CPU", 44)}{Ms(running, 10)}{Percentage(running * 100 / explained.DurationMs),7}");
-            console.WriteLine($"  {Cell("Not running", 44)}{Ms(notRunning, 10)}{Percentage(notRunning * 100 / explained.DurationMs),7}");
-        }
-        console.WriteLine();
+        WriteInterval(console, what, explained.DurationMs, Inv($"UI thread {explained.ThreadId}"),
+            ("Running on the CPU", explained.Cpu?.RunningMs), ("Not running", explained.Cpu?.NotRunningMs));
         WriteColumns(console, $"{"Where the time went",-46}", $"{"ms",10}{"times",15}");
         foreach (var step in result.Rows.OfType<StepTimeRow>())
         {
@@ -133,6 +131,67 @@ internal sealed partial class PerfCommand
         WriteNext(console, directory, own.FirstOrDefault(function => function.Name is not null) is { } first
             ? ["--view", "cpu", "--id", explained.Id, "--filter", $"{first.Module}!{first.Name}"]
             : ["--view", "cpu", "--id", explained.Id]);
+    }
+
+    /// <summary>Writes what a view is about, and how its duration divides into parts.</summary>
+    private static void WriteInterval(IAnsiConsole console, string what, double durationMs, string thread, params (string Name, double? Ms)[] parts)
+    {
+        console.WriteLine(Inv($"{what}: {durationMs:N1} ms on {thread}"));
+        foreach (var (name, ms) in parts.Where(part => part.Ms is not null))
+        {
+            console.WriteLine($"  {Cell(name, 44)}{Ms(ms, 10)}{Percentage(ms * 100 / durationMs),7}");
+        }
+        console.WriteLine();
+    }
+
+    private static void PrintWaits(IAnsiConsole console, ProfilerResult result, WaitsSummary waits)
+    {
+        var (what, thread) = waits.Kind switch
+        {
+            "range" => (Inv($"From {waits.FromMs:N1} to {waits.ToMs:N1} ms"), Inv($"thread {waits.ThreadId}")),
+            "frame" => ("Frame " + waits.Id, Inv($"UI thread {waits.ThreadId}")),
+            _ => ($"Region {waits.Id}, {waits.Name}", Inv($"UI thread {waits.ThreadId}")),
+        };
+        WriteInterval(console, what, waits.DurationMs, thread,
+            ("Running on the CPU", waits.RunningMs), ("Waiting", waits.WaitingMs), ("Ready, but no CPU was free", waits.ReadyMs),
+            ("Not in the recording", waits.UnknownMs >= 0.05 ? waits.UnknownMs : null));
+        if (waits.Count == 0)
+        {
+            console.WriteLine("The thread didn't wait in this time.");
+            return;
+        }
+        WriteColumns(console, $"{"Where the thread waited",-46}", $"{"ms",10}{"times",15}");
+        foreach (var row in result.Rows.OfType<WaitRow>())
+        {
+            console.WriteLine(Inv($"  {Cell(FunctionName(row.Module, row.Name), 44)}{Ms(row.Ms, 10)}{Percentage(row.Percent),7}{row.Count,8:N0}"));
+            var ended = row is { WaitedFor: WaitsView.OtherThread, Longest.WokenBy: { Module: { } module, Name: var name } }
+                ? (row.Count > 1 ? ", the longest one until it ran " : ", until it ran ") + (name is null ? module : FunctionName(module, name))
+                : "";
+            // A long name only makes the line longer.
+            console.Profile.Out.Writer.WriteLine($"    for {row.WaitedFor}{ended}");
+        }
+        if (result.Offset > 0)
+        {
+            return;
+        }
+        if (waits.Steps.Count > 0)
+        {
+            console.WriteLine();
+            WriteColumns(console, $"{"WinUI steps with the most waiting",-46}", $"{"ms",10}");
+            foreach (var step in waits.Steps)
+            {
+                console.WriteLine($"  {Cell(step.Name, 44)}{Ms(step.WaitingMs, 10)}{Percentage(step.Percent),7}");
+            }
+        }
+        if (waits.CriticalPath is { } path)
+        {
+            console.WriteLine();
+            WriteColumns(console, "", $"{"ms",12}{"from ms",12}  Critical path");
+            foreach (var step in path)
+            {
+                console.Profile.Out.Writer.WriteLine($"  {Ms(step.Ms, 10)}{Ms(step.FromMs, 12)}  {new string(' ', 2 * step.Depth)}{step.Description}");
+            }
+        }
     }
 
     private static void WriteFunctions(IAnsiConsole console, string title, List<FunctionTime> functions)

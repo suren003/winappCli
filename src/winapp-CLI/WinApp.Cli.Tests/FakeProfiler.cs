@@ -29,6 +29,7 @@ internal sealed class FakeProfiler : IProcessRunner
         ["cpu"] = _ => Json(Cpu("", samples: 0)),
         ["dlls"] = _ => Json("""{ "Recorded": false, "Note": "The trace has no image events.", "Total": 0, "Dlls": [] }"""),
         ["symbolize"] = _ => Json(Symbolize(failed: 0)),
+        ["latency"] = _ => new(3, "", ""),
         ["objects"] = _ => Json(Objects),
         ["timeline"] = _ => Json(Timeline),
         ["events"] = _ => Json(Events),
@@ -48,6 +49,14 @@ internal sealed class FakeProfiler : IProcessRunner
             : arguments.Contains("--function") ? $", \"Function\": {Callers}"
             : ""));
         Answers["dlls"] = _ => Json(Dlls);
+    }
+
+    /// <summary>Makes the recording one with thread waits too. The UI thread waited for 12 of the 20 ms of frame 1.</summary>
+    public void AddWaits()
+    {
+        AddCpuSamples();
+        Answers["attribution"] = _ => Json(Attribution(FrameCpu, """{ "availability": "Available", "note": null }"""));
+        Answers["latency"] = _ => Json(Latency);
     }
 
     public static ProcessRunResult Json(string text) => new(0, text, "");
@@ -180,13 +189,43 @@ internal sealed class FakeProfiler : IProcessRunner
     public static string Symbolize(int failed) =>
         $$"""{ "SymbolPath": "", "Modules": 3, "Resolved": 1, "NotFound": 2, "Failed": {{failed}}, "Named": 10, "Addresses": 12 }""";
 
-    public static string Attribution(string cpu) => $$"""
+    /// <summary>The thread waited in <c>App.Chart.Load</c> twice, then slept, opened a file, and changed a window.</summary>
+    private const string Latency = """
+        { "ProcessId": 4242, "CpuPrecise": { "Availability": "Available", "Note": null, "RunningMilliseconds": 7, "ReadyMilliseconds": 1,
+            "WaitingMilliseconds": 12, "UnknownMilliseconds": 0, "Segments": [
+              { "State": "Running", "StartMilliseconds": 0, "DurationMilliseconds": 1, "WaitReason": null, "ReadyingProcessId": null, "ReadyingThreadId": null,
+                "SwitchInStack": [], "ReadyingStack": [] },
+              { "State": "Waiting", "StartMilliseconds": 1, "DurationMilliseconds": 2, "WaitReason": "UserRequest", "ReadyingProcessId": 4242, "ReadyingThreadId": 8,
+                "ReadyingProcessName": "App.exe", "ReadyingByInterrupt": false,
+                "SwitchInStack": [ "ntoskrnl.exe!KeWaitForSingleObject", "ntdll.dll!NtWaitForSingleObject", "App.dll!App.Chart.Load" ], "ReadyingStack": [] },
+              { "State": "Waiting", "StartMilliseconds": 4, "DurationMilliseconds": 5, "WaitReason": "UserRequest", "ReadyingProcessId": 4242, "ReadyingThreadId": 9,
+                "ReadyingProcessName": "App.exe", "ReadyingByInterrupt": false,
+                "SwitchInStack": [ "ntoskrnl.exe!KeWaitForSingleObject", "ntoskrnl.exe!0x00000000006CD625", "ntdll.dll!NtWaitForSingleObject", "coreclr.dll!0x0000000000060353",
+                  "coreclr.dll!0x000000000005E1C3", "System.Private.CoreLib.dll!System.Threading.WaitHandle.WaitOne", "App.dll!App.Chart.Load",
+                  "App.dll!App.MainPage.OnNavigatedTo", "Microsoft.UI.Xaml.dll!0x00000000000DDE25", "App.dll!App.Program.Main" ],
+                "ReadyingStack": [ "ntoskrnl.exe!KeSetEvent", "ntdll.dll!NtSetEvent", "System.Private.CoreLib.dll!System.Threading.EventWaitHandle.Set", "App.dll!App.Prices.Refresh" ] },
+              { "State": "Waiting", "StartMilliseconds": 10, "DurationMilliseconds": 3, "WaitReason": "DelayExecution", "ReadyingProcessId": 0, "ReadyingThreadId": 0,
+                "SwitchInStack": [ "ntoskrnl.exe!KeDelayExecutionThread", "App.dll!App.Retry.Wait" ], "ReadyingStack": [] },
+              { "State": "Waiting", "StartMilliseconds": 14, "DurationMilliseconds": 1.6, "WaitReason": "Executive", "ReadyingProcessId": 900, "ReadyingThreadId": 1000,
+                "ReadyingProcessName": "MsMpEng.exe", "ReadyingByInterrupt": false,
+                "SwitchInStack": [ "WdFilter.sys!0x0000000000001000", "ntdll.dll!NtCreateFile", "Microsoft.UI.Xaml.dll!0x00000000000DDE25", "App.dll!App.Program.Main" ],
+                "ReadyingStack": [ "MpSvc.dll!0x0000000000001000" ] },
+              { "State": "Waiting", "StartMilliseconds": 17, "DurationMilliseconds": 0.4, "WaitReason": "WrResource", "ReadyingProcessId": 700, "ReadyingThreadId": 710,
+                "ReadyingProcessName": "dwm.exe", "ReadyingByInterrupt": false,
+                "SwitchInStack": [ "ntoskrnl.exe!ExAcquireResourceExclusiveLite", "win32kbase.sys!EnterCrit", "win32u.dll!NtUserSetWindowPos", "Microsoft.UI.Input.dll!0x0000000000001000" ],
+                "ReadyingStack": [] } ] },
+          "CriticalPath": { "Availability": "Unavailable", "Note": "Critical Path Analysis requires the internal CPA module.", "Nodes": [] } }
+        """;
+
+    public static string Attribution(string cpu, string scheduling = "null") => $$"""
         { "path": "session.sqlite", "scope": "Tick", "id": 1, "threadId": 7, "trigger": null, "startMilliseconds": 10, "endMilliseconds": 30, "elapsedMilliseconds": 20,
-          "cpu": {{cpu}},
+          "cpu": {{cpu}}, "scheduling": {{scheduling}},
           "phases": [
-            { "provider": "Microsoft-Windows-XAML", "name": "RenderWalk", "kind": "Work", "occurrences": 1, "clipped": 0, "unpaired": 0, "inclusiveMilliseconds": 5, "exclusiveMilliseconds": 5 },
-            { "provider": "Microsoft-Windows-XAML-Diagnostics", "name": "MeasureOverride", "kind": "Work", "occurrences": 314, "clipped": 0, "unpaired": 2, "inclusiveMilliseconds": 14, "exclusiveMilliseconds": 12 } ],
-          "unphased": { "milliseconds": 3 }, "runtimeWaitMilliseconds": 0, "notes": [], "captureWarnings": [] }
+            { "provider": "Microsoft-Windows-XAML", "name": "RenderWalk", "kind": "Work", "occurrences": 1, "clipped": 0, "unpaired": 0, "inclusiveMilliseconds": 5, "exclusiveMilliseconds": 5,
+              "scheduling": { "waitingMilliseconds": 0 } },
+            { "provider": "Microsoft-Windows-XAML-Diagnostics", "name": "MeasureOverride", "kind": "Work", "occurrences": 314, "clipped": 0, "unpaired": 2, "inclusiveMilliseconds": 14, "exclusiveMilliseconds": 12,
+              "scheduling": { "waitingMilliseconds": 10.6 } } ],
+          "unphased": { "milliseconds": 3, "scheduling": { "waitingMilliseconds": 1.4 } }, "runtimeWaitMilliseconds": 0, "notes": [], "captureWarnings": [] }
         """;
 
     private const string Objects = """

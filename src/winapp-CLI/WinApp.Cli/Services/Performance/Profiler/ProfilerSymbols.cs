@@ -38,7 +38,8 @@ internal static class ProfilerSymbols
     public static async Task AddAsync(ProfilerSession session, PerfQueryOptions options, bool json, CancellationToken token)
     {
         var asked = options.Symbols || options.SymbolPath is not null;
-        if (!asked && options is not ({ View: "cpu" } or { View: "explain", Id: not null }))
+        // For waits, the profiler reads other functions from the trace and names them itself.
+        if (options.View == "waits" || (!asked && options is not ({ View: "cpu" } or { View: "explain", Id: not null })))
         {
             return;
         }
@@ -49,7 +50,7 @@ internal static class ProfilerSymbols
         }
         var path = SearchPath(app.Executable, options.SymbolPath, options.Symbols);
         bool IsDone() => session.ReadKept(SearchFile, ProfilerAnswersContext.Default.SymbolSearch) is { } last &&
-            (!asked || (last.Path == path && DateTime.UtcNow - last.FinishedUtc < SearchAgainAfter));
+            (!asked || (last.Path == path && IsRecent(last.FinishedUtc)));
         if (IsDone())
         {
             return;
@@ -61,12 +62,7 @@ internal static class ProfilerSymbols
         {
             return;
         }
-        if (!json)
-        {
-            await Console.Error.WriteLineAsync(options.Symbols
-                ? "Downloading symbols (first run may take a few minutes)..."
-                : "Reading symbols...");
-        }
+        session.Report(Progress(options.Symbols));
         var answer = await session.AskAsync("symbolize", ["--symbol-path", path], ProfilerAnswersContext.Default.SymbolizeAnswer, null, token,
             json ? null : ShowProgress());
         if (answer.Failed == 0)
@@ -74,6 +70,13 @@ internal static class ProfilerSymbols
             session.Keep(SearchFile, JsonSerializer.Serialize(new SymbolSearch(path, DateTime.UtcNow), ProfilerAnswersContext.Default.SymbolSearch));
         }
     }
+
+    /// <summary>Whether looking for the same symbol files again would only repeat an earlier search.</summary>
+    internal static bool IsRecent(DateTime finishedUtc) => DateTime.UtcNow - finishedUtc < SearchAgainAfter;
+
+    internal static string Progress(bool download) => download
+        ? "Downloading symbols (first run may take a few minutes)..."
+        : "Reading symbols...";
 
     /// <summary>The folders in which a build on this computer left the symbol files of the app.</summary>
     internal static List<string> BuildFolders(string? executable)
@@ -100,6 +103,9 @@ internal static class ProfilerSymbols
         }
         return string.Join(';', path);
     }
+
+    /// <summary>Whether a result of <see cref="SearchPath"/> includes Microsoft's server.</summary>
+    internal static bool HasServer(string? path) => path?.EndsWith(Server, StringComparison.Ordinal) == true;
 
     /// <summary>What a view says when some of its functions have no name.</summary>
     public static IEnumerable<string> Hints(PerfQueryOptions options, IEnumerable<(string Module, string? Function)> functions)

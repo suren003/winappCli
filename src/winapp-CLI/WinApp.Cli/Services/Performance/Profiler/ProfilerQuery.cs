@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
 // Licensed under the MIT License.
 
+using System.Collections;
 using System.Text;
 using System.Text.Json;
 
@@ -17,6 +18,7 @@ internal sealed class ProfilerFindings
     public LaunchSummary? Launch { get; init; }
     public ExplainSummary? Explain { get; init; }
     public CpuSummary? Cpu { get; init; }
+    public WaitsSummary? Waits { get; init; }
     public ObjectRow? Object { get; init; }
     /// <summary>Why the recording can't answer the question.</summary>
     public string? Unavailable { get; init; }
@@ -47,6 +49,7 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
         ["launch"] = new([], true, LaunchView.ReadAsync) { Check = LaunchView.Check },
         ["explain"] = new(["--id", "--thread", "--min-frame-ms", .. Symbols, .. Range], true, ExplainView.ReadAsync) { Validate = ExplainView.Validate },
         ["cpu"] = new(["--id", "--thread", "--filter", "--sort", "--depth", .. Symbols, .. Range], false, CpuView.ReadAsync) { Sorts = ["self", "inclusive"], Validate = CpuView.Validate },
+        ["waits"] = new(["--id", "--thread", .. Symbols, .. Range], true, WaitsView.ReadAsync) { Validate = WaitsView.Validate },
         ["dlls"] = new(["--filter", "--sort", .. Range], false, DllsView.ReadAsync) { Sorts = [DllsView.DiskReads] },
         ["regions"] = new(["--id", "--thread", .. Range], true, RegionsView.ReadAsync) { Validate = RegionsView.Validate },
         ["objects"] = new(["--id", "--element", "--family", "--type", "--filter"], false, ObjectsView.ReadAsync) { Validate = ObjectsView.Validate },
@@ -134,6 +137,7 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
             Launch = findings.Launch,
             Explain = findings.Explain,
             Cpu = findings.Cpu,
+            Waits = findings.Waits,
             Object = findings.Object,
             Rows = rows,
             Total = total,
@@ -158,11 +162,11 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
     internal static void Fit(ProfilerResult result, int maxBytes)
     {
         maxBytes -= Encoding.UTF8.GetByteCount(Environment.NewLine);
-        List<FunctionTime>?[] functions = [result.Explain?.AppFunctions, result.Explain?.HottestFunctions];
+        IList?[] lists = [result.Explain?.AppFunctions, result.Explain?.HottestFunctions, result.Waits?.CriticalPath];
         while (JsonSerializer.SerializeToUtf8Bytes(result, ProfilerResultContext.Default.ProfilerResult).Length > maxBytes)
         {
             // The longest list gives way first. Only the rows have another page.
-            if (functions.MaxBy(list => list?.Count ?? 0) is { Count: > 1 } longest && longest.Count >= result.Rows.Count)
+            if (lists.MaxBy(list => list?.Count ?? 0) is { Count: > 1 } longest && longest.Count >= result.Rows.Count)
             {
                 longest.RemoveAt(longest.Count - 1);
             }
