@@ -271,6 +271,15 @@ internal sealed class PerfCaptureWorker : IDisposable
                     session!.Flush();
                 }
                 return new(capture);
+            case "snapshot":
+                // A snapshot that was being taken when the recording ended still belongs to it.
+                if (request.Snapshot is not { } snapshot || capture.State is not ("recording" or "stopping"))
+                {
+                    throw new InvalidOperationException("Snapshots require an active capture.");
+                }
+                capture.AddSnapshot(snapshot);
+                capture.Save();
+                return new(capture);
             case "stop":
                 if (capture.State != "stopping")
                 {

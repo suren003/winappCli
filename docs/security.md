@@ -188,7 +188,8 @@ Some [`winapp perf`](guides/winui-profiler-views.md) commands need WinUI Profile
 
 - It downloads the `tools/WinUIProfiler` folder of one fixed commit of [microsoft/microsoft-ui-xaml](https://github.com/microsoft/microsoft-ui-xaml), and the build restores its NuGet packages. Each winapp version has its own commit, so a later change in that repository doesn't reach you until you update winapp.
 - The result stays in `.winapp\tools\WinUIProfiler` in your user profile. winapp runs it under your account and never asks for administrator rights for it.
-- Nothing is installed, and no other program uses it. To remove it, delete that folder.
+- [`winapp perf snapshot`](guides/winui-profiler-views.md#see-which-elements-an-app-has) also builds the profiler's C++ parts. One of them is a DLL that winapp loads into the app you name, to read its elements. It stays there until the app closes, and no other app gets it.
+- Nothing is installed, and no other program uses it. To remove it, close the apps you took snapshots of and delete that folder.
 - With `perf analyze --symbols`, it asks Microsoft's symbol server for the names of functions. The server sees the name and version ID of each DLL in the recording that has no names yet, also of your app's own DLLs. `--symbol-path` asks the servers you name. Without these options, a recording is analyzed offline.
 
 winapp doesn't build or run it without your answer. `winapp config set perf.profiler off` turns it off for good, also for scripts.

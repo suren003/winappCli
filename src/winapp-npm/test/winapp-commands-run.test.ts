@@ -12,7 +12,7 @@ import childProcess = require('child_process');
 import {
   ask,
   run, devtoolsSetProperty, uiInvoke, uiSearch, uiGetProperty, uiGetValue, uiWaitFor,
-  perfStart, perfStatus, perfMark, perfStop, perfAnalyze,
+  perfStart, perfStatus, perfMark, perfSnapshot, perfStop, perfAnalyze,
   devtoolsCommentsList, devtoolsCommentsGet, devtoolsCommentsUpdate,
   configList, configGet, configSet, configUnset, type ConfigSetOptions,
   type DevtoolsCommentsListOptions, type DevtoolsCommentsGetOptions,
@@ -224,6 +224,22 @@ test('partial JSON perf queries return bounded evidence and preserve the nonzero
   assert.deepEqual(state.calls[0].slice(0, 2), ['perf', 'analyze']);
   assert.equal(state.calls[0][state.calls[0].indexOf('--') + 1], 'trace');
   assert.equal(state.calls[0][state.calls[0].indexOf('--from-marker') + 1], 'scroll-start');
+});
+
+test('a series of snapshots that ended early returns the saved ones and preserves the nonzero exit code', async () => {
+  const saved = '{"requested":5,"snapshots":[{"id":"s1"},{"id":"s2"}]}';
+  const failure = '{"code":"partial_data","partialOutput":true}';
+  const state = captureSpawnArgs(1, saved, failure);
+  const result = await perfSnapshot({ captureId: 'capture', name: 'idle', every: 2, count: 5, json: true });
+  assert.deepEqual(result, { exitCode: 1, stdout: saved, stderr: failure });
+  assert.deepEqual(state.calls[0].slice(0, 2), ['perf', 'snapshot']);
+  assert.equal(state.calls[0][state.calls[0].indexOf('--') + 1], 'capture');
+  assert.equal(state.calls[0][state.calls[0].indexOf('--every') + 1], '2');
+});
+
+test('a snapshot that was not saved still rejects', async () => {
+  captureSpawnArgs(1, '', '{"code":"performance_error","partialOutput":false}');
+  await assert.rejects(perfSnapshot({ app: 'MyApp', output: 'tree.json', json: true }), /exited with code 1/);
 });
 
 for (const [name, exitCode, stdout, stderr] of [

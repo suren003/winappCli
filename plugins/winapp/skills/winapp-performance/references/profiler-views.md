@@ -1,8 +1,8 @@
 # Explain a slow launch or frame
 
 These `perf analyze` views use WinUI Profiler. They answer what the other views can't: which launch
-step was slow, where all the time of one frame went, which functions used the CPU, and what the UI
-thread waited for.
+step was slow, where all the time of one frame went, which functions used the CPU, what the UI thread
+waited for, and which elements the app had.
 
 ## Before the first query
 
@@ -15,6 +15,8 @@ winapp config set perf.profiler allow
 ```
 
 `profiler_unavailable` means it is turned off or can't be built. The message says what is missing.
+The first `perf snapshot` also builds C++ parts, which takes about three minutes and needs Visual
+Studio, so allow the command that long.
 
 ## Slow launch
 
@@ -93,7 +95,29 @@ winapp perf analyze .\traces\startup --view waits --id r1106 --json
   then has the time in `limitations`, with the `--thread`, `--from-ms`, and `--to-ms` to use instead of
   `--id` with `waits` and `cpu`.
 
-## Elements and events
+## Which elements the app has
+
+A snapshot saves the whole element tree at one moment, for example to see how many items a list has
+created. Take it while the recording runs, or without a recording into a file of its own:
+
+```powershell
+winapp perf snapshot <capture-id> --name before --json
+winapp perf analyze .\traces\scroll --view tree --id before --type Controls.ListViewItem --json
+winapp perf snapshot --app <pid> --output .\tree.json --json
+winapp perf analyze .\tree.json --view tree --json
+```
+
+- `snapshots[]` has the `id`, `elements`, `visuals`, and `timeMs` of each. `--view snapshots` lists
+  those of a recording.
+- `tree` returns the elements in tree order with `depth` and `parentId`, and `total` counts all that
+  match. There can be thousands: use `--type`, `--filter <x:Name>`, or `--element <row id>`, which adds
+  the properties in `node`, before you follow `nextOffset`.
+- The numbers of the elements are only valid in their snapshot. They aren't the IDs of other views.
+- The UI thread waits about 50 ms per 1,000 elements. Take snapshots outside of the marked range.
+- `--every <seconds> --count <number>` takes several. If the app closes earlier, the exit code is 1,
+  the error code `partial_data`, and `snapshots[]` has those that were saved.
+
+## Elements and events in the recording
 
 - `--view objects --filter <x:Name>` or `--type <type>` finds elements the recording mentions;
   `--view objects --id o17` lists the events of one.

@@ -70,7 +70,7 @@ public class PerfProfilerViewTests : PerfProfilerTestBase
         Assert.AreSequenceEqual(["MeasureOverride", "RenderWalk", "Outside these steps"], rows.Select(row => row.Name).ToArray());
         Assert.AreEqual(result.Explain!.DurationMs, rows.Sum(row => row.Ms));
         Assert.AreEqual(100, rows.Sum(row => row.Percent!.Value), 0.001);
-        Assert.AreEqual(12, result.Range.FromMs);
+        Assert.AreEqual(12, result.Range!.FromMs);
         Assert.IsTrue(result.Explain.FirstFrame);
         Assert.Contains("only their start or their end", string.Join(' ', result.Limitations));
     }

@@ -330,7 +330,7 @@ function generate(schema) {
   L();
   L('/** Result returned by every command wrapper. */');
   L('export interface WinappResult {');
-  L('  /** Process exit code: 0 for complete results, 1 for partial JSON perfAnalyze results. Other nonzero exits throw. */');
+  L('  /** Process exit code: 0 for complete results, 1 for partial JSON results of perfAnalyze and perfSnapshot. Other nonzero exits throw. */');
   L('  exitCode: number;');
   L('  /** Captured standard output. */');
   L('  stdout: string;');
@@ -468,6 +468,10 @@ function generate(schema) {
       L(' * if (!evidence.coverage.complete) {');
       L(' *   console.warn(result.stderr);');
       L(' * }');
+    }
+    if (cmdPathStr === 'perf snapshot') {
+      L(' * With json: true, a series that ended early resolves with exitCode 1 and the snapshots it saved.');
+      L(' * Other failures reject.');
     }
     L(' */');
     L(`export async function ${fnName}(options: ${ifaceName}${defaultArg}): Promise<WinappResult> {`);

@@ -215,6 +215,88 @@ used it. They make the first start after a restart of the computer slower than t
 `--sort disk-reads` lists the DLLs with the most of them first. `--filter` finds DLLs by a part of
 their path.
 
+## See which elements an app has
+
+A recording shows what your app did. A snapshot shows what is in its window: every element
+that exists at that moment, with its size, `x:Name`, and other properties. Take one before and
+one after the part you look into, while the recording runs:
+
+```powershell
+winapp perf snapshot CAPTURE_ID --name before
+# Scroll, open a page, ...
+winapp perf snapshot CAPTURE_ID --name after
+winapp perf analyze .\traces\scroll --view tree
+```
+
+`tree` shows the newest snapshot. `--id before` or `--id s1` shows another one:
+
+```text
+Snapshot s2 (after) at 9,741 ms: 704 elements
+
+ID      Element
+1       Grid  1856 x 1152
+2         TextBlock "Market watch"  174 x 37.2
+3         StackPanel  1792 x 32
+4           Button RunScroll  159 x 32
+5             ContentPresenter ContentPresenter  159 x 32
+6               TextBlock "Run scrolling scenario"  134.9 x 18.6
+7           TextBlock Status "Scrolling: row 145"  107.6 x 18.6
+8         ListView Quotes  1792 x 994
+```
+
+These options show a part of the tree:
+
+```powershell
+winapp perf analyze .\traces\scroll --view tree --type Controls.ListViewItem
+winapp perf analyze .\traces\scroll --view tree --filter Quotes
+winapp perf analyze .\traces\scroll --view tree --element 17 --depth 5
+```
+
+- `--type` finds elements by a part of their type name, and the answer says how many there are.
+  A list with thousands of rows should only have items for the rows near the visible ones.
+- `--filter` finds elements by their `x:Name`.
+- `--element` shows one element: its properties, what it is inside of, and what is inside it,
+  `--depth` levels deep. Its number is only valid in this snapshot.
+- `--family composition` shows the visuals that WinUI draws, instead of the elements.
+
+A snapshot only has what exists at that moment. A list, for example, creates its items when they
+come into view. The UI thread waits while a snapshot is taken, about 50 ms for 1,000 elements, so
+take it before or after the part you measure, not in the middle of it.
+
+### Take several snapshots
+
+```powershell
+winapp perf snapshot CAPTURE_ID --name idle --every 5 --count 3
+winapp perf analyze .\traces\scroll --view snapshots
+```
+
+This takes three snapshots, one every 5 seconds. `snapshots` lists all of the recording:
+
+```text
+Snapshots                                   at ms  elements  visuals
+  s1    before                              1,409       704      676
+  s2    after                               9,741       704      687
+  s3    idle                               23,250       711      689
+  s4    idle-2                             28,262       711      689
+  s5    idle-3                             33,273       711      689
+```
+
+If the number of elements keeps growing while the app shows the same page, it adds elements and
+never removes them. A recording can have 100 snapshots.
+
+### Take a snapshot without a recording
+
+```powershell
+winapp perf snapshot --app MyApp --output .\tree.json
+winapp perf analyze .\tree.json
+```
+
+`--app` accepts a process name, window title, or process ID. The views `tree` and
+`tree-resources` work on such a file.
+
+Snapshots work for WinUI 3 apps that are built for x64 or ARM64 and have an open window. You need
+administrator rights only when the app runs as administrator.
+
 ## Choose a view
 
 | View | Question it answers | Options |
@@ -227,13 +309,16 @@ their path.
 | `regions` | Which operations ran in each region? | `--id` |
 | `objects` | Which elements and visuals does the recording mention, and what happened to one? | `--type`, `--filter`, `--family element` or `visual`, `--id`, `--element` |
 | `raw-events` | Which events were recorded, with all their fields? | `--id`, `--thread`, `--filter`, `--family xaml`, `composition`, or `other` |
+| `snapshots` | Which snapshots does the recording have, and how many elements are in each? | |
+| `tree` | Which elements or visuals did the app have in a snapshot? | `--id`, `--type`, `--filter`, `--element`, `--depth`, `--family xaml` or `composition` |
+| `tree-resources` | How many visuals, brushes, and surfaces had WinUI created when a snapshot was taken? Needs a WinUI version that counts them | `--id` |
 
 All of them accept `--limit`, `--offset`, `--max-bytes`, and `--json` like the
-[other views](winui-performance.md#analyze-the-recording). All except `launch` and `objects`
-also accept a time range.
+[other views](winui-performance.md#analyze-the-recording). `explain`, `cpu`, `waits`, `dlls`,
+`regions`, and `raw-events` also accept a time range.
 
 - A frame has the same ID here and in the other views, such as `c11`. A frame that only this
-  page's views know is `f12`. Regions are `r262`, and objects are `o17`.
+  page's views know is `f12`. Regions are `r262`, objects are `o17`, and snapshots are `s1`.
 - `raw-events` first lists how often each event was recorded. Add `--id`, `--thread`, or a time
   range to get the events themselves.
 - `objects --filter Quotes` finds elements by their `x:Name`. `--id o17` lists the events of one.
@@ -248,13 +333,18 @@ winapp asks before the first use, then downloads its source code and builds it. 
 half a minute and needs Git and the .NET SDK 10.0.403 or a later 10.0 version. The other views of
 `perf analyze` don't need it.
 
-A script or agent can't answer that question. Allow it once for your account:
+`perf snapshot` also needs a part of WinUI Profiler that connects to your app. winapp builds it
+before the first snapshot. That takes about three minutes and also needs Windows 11, PowerShell,
+the Windows SDK 10.0.26100.0, and Visual Studio 2022 or 2026 (or its Build Tools) with the C++
+tools for x64 and ARM64.
+
+A script or agent can't answer winapp's question. Allow it once for your account:
 
 ```powershell
 winapp config set perf.profiler allow
 ```
 
-`off` turns it off, and `ask` goes back to asking. Without permission, a view fails with exit
+`off` turns it off, and `ask` goes back to asking. Without permission, the command fails with exit
 code 1 and, with `--json`, the error code `profiler_consent_required`. If the build fails or WinUI
 Profiler is turned off, the error code is `profiler_unavailable`. What the build downloads and
 where it stays is described in the
@@ -265,15 +355,16 @@ To use a profiler you built yourself, set `WINAPP_PROFILER_DIR` to the folder wi
 
 ## Share a recording
 
-The first of these views reads `trace.etl` and keeps the result in the recording's `profiler`
-folder. That takes a few seconds; later questions use the folder. winapp creates it again when
-you delete it.
+All of these views except those of snapshots read `trace.etl`. The first of them keeps the result
+in the recording's `profiler` folder. That takes a few seconds; later questions use the folder.
+winapp creates it again when you delete it.
 
-To let someone else look at a recording, send `capture.json` and the `profiler` folder without
-`trace.etl`. The views on this page work on the copy, `waits` only for what you already asked
-about. Look through it first: like `trace.etl`, the folder contains texts from your
-app, such as labels, item names, and text typed into text boxes, and the names of the folders your
-app and its DLLs were in. The answers of `waits` also name other programs the app waited for.
+To let someone else look at a recording, send `capture.json` and the folders `profiler` and
+`snapshots` without `trace.etl`. The views on this page work on the copy, `waits` only for what you
+already asked about. Look through it first: like `trace.etl`, the `profiler`
+folder contains texts from your app, such as labels, item names, and text typed into text boxes, and
+the names of the folders your app and its DLLs were in. The answers of `waits` also name other
+programs the app waited for. Snapshots contain the labels and item names, too.
 
 ## Troubleshooting
 
@@ -286,4 +377,7 @@ app and its DLLs were in. The answers of `waits` also name other programs the ap
 | `waits` says that the recording has no thread waits | Record again with `--profile-waits` |
 | Functions are listed as "(no symbols)" or "unknown code" | See [Get function names](#get-function-names). C# code is "unknown" when the recording lost the names, or when another tool made the recording without them |
 | The answer says that events are missing | The recording lost events or has more than WinUI Profiler keeps. Record a shorter scenario |
+| `tree` doesn't show an element you see in your code | It didn't exist when the snapshot was taken, for example because it is on another page. Open that page and take another snapshot |
+| An element's type is `IUIElementOverrides` | It is a class of your app. Give it an `x:Name` to recognize it |
+| `perf snapshot` says that the app runs as administrator | Run winapp as administrator too, or start the app without administrator rights |
 | "WinUI Profiler could not be built" | The message names what is missing. Install it and run the command again |

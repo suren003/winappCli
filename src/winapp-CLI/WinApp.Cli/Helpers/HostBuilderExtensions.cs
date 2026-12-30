@@ -90,6 +90,8 @@ internal static class StoreHostBuilderExtensions
             .AddSingleton<Services.Performance.Profiler.ProfilerTool>()
             .AddSingleton<Services.Performance.Profiler.ProfilerSessions>()
             .AddSingleton<Services.Performance.Profiler.ProfilerQuery>()
+            .AddSingleton<Services.Performance.Profiler.SnapshotViews>()
+            .AddSingleton<Services.Performance.Profiler.SnapshotService>()
             .AddSingleton<IXamlTriageService, XamlTriageService>()
             .AddSingleton<ICrashDumpService, CrashDumpService>()
             .AddSingleton(AnsiConsole.Console)

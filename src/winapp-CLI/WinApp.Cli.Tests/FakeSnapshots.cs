@@ -1,0 +1,94 @@
+// Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
+// Licensed under the MIT License.
+
+using System.Globalization;
+using System.Text.Json;
+using WinApp.Cli.Services;
+
+namespace WinApp.Cli.Tests;
+
+/// <summary>
+/// What WinUI Profiler's snapshot commands print for a small window: a Grid with a Button and a ListView. The shape, the
+/// field names and the kinds of values are those of real answers.
+/// </summary>
+internal static class FakeSnapshots
+{
+    /// <summary>The content of a file that <see cref="List"/> can't read.</summary>
+    public const string Damaged = "damaged";
+
+    private const string Header = """
+        { "schemaVersion": 4, "captureId": "0a185cf9-1783-47c3-a0fd-9d2d67589e6f", "processId": 4242, "creationTimeFileTime": 134430949235066452,
+          "qpcFrequency": 1000, "startQpc": 10, "endQpc": 14, "roots": [ { "id": 1, "threadId": 7, "startQpc": 11, "endQpc": 13 } ], "limitations": [] }
+        """;
+
+    /// <summary>The line that <c>snapshot capture</c> prints when a file is complete.</summary>
+    public static string Saved(string path, long startQpc = 5000) => $$"""
+        {"type":"snapshot","data":{"path":{{JsonSerializer.Serialize(path)}},"captureId":"0a185cf9","roots":1,"xamlNodes":5,"compositionNodes":3,"correlations":1,"sessionPath":null,"startQpc":{{startQpc}},"endQpc":{{startQpc + 40}} } }
+        """;
+
+    public static string Summary(string state, int exitCode, string? error = null) => $$"""
+        {"type":"summary","data":{"state":"{{state}}","exitCode":{{exitCode}},"error":{{(error is null ? "null" : JsonSerializer.Serialize(error))}},"targetTerminated":false } }
+        """;
+
+    /// <summary>Lists the files that are really there. It ends with an error when one of them is damaged, like the profiler.</summary>
+    public static ProcessRunResult List(string[] arguments)
+    {
+        var files = Directory.GetFiles(arguments[2], "*.json");
+        var damaged = files.Where(file => File.ReadAllText(file) == Damaged).ToHashSet();
+        var items = files.Select(file => damaged.Contains(file)
+            ? $$"""{ "path": {{JsonSerializer.Serialize(file)}}, "snapshot": null, "xamlNodes": null, "compositionNodes": null, "error": "Expected JSON." }"""
+            : $$"""{ "path": {{JsonSerializer.Serialize(file)}}, "snapshot": {{Header}}, "xamlNodes": 5, "compositionNodes": 3, "error": null }""");
+        return new(damaged.Count == 0 ? 0 : 3, $$"""{ "schemaVersion": 1, "command": "snapshot list", "snapshots": [ {{string.Join(',', items)}} ] }""", "");
+    }
+
+    /// <param name="linked">Whether WinUI said which visuals belong to which elements. The tops of the window and the popup are always known.</param>
+    public static string Tree(string family, bool linked = false, bool popup = false) => family == "xaml"
+        ? Tree(family, [
+            Node(1, null, 0, "Microsoft.UI.Xaml.Controls.Grid", "", "\"actualWidth\": 800, \"actualHeight\": 600", [2, 4], [1]),
+            Node(2, 1, 1, "Microsoft.UI.Xaml.Controls.Button", "RunScroll", """
+                "opacity": 1, "visibility": "Visible", "renderTransform": { "type": "Microsoft.UI.Xaml.Media.TranslateTransform", "x": 0, "y": -4.5 },
+                "actualWidth": 159.4, "actualHeight": 32, "width": { "error": "non-finite native value" }, "height": 32
+                """, [3], linked ? [2] : []),
+            Node(3, 2, 2, "Microsoft.UI.Xaml.Controls.TextBlock", "", "\"text\": \"Run scrolling scenario\", \"actualWidth\": 134.9, \"actualHeight\": 18.6", [], []),
+            Node(4, 1, 1, "Microsoft.UI.Xaml.Controls.ListView", "Quotes", "\"actualWidth\": 800, \"actualHeight\": 500", [5], linked ? [3] : []),
+            Node(5, 4, 2, "Microsoft.UI.Xaml.Controls.ListViewItem", "", "\"visibility\": \"Collapsed\", \"actualWidth\": 0, \"actualHeight\": 0", [], []),
+            .. popup ? [Node(6, null, 0, "Microsoft.UI.Xaml.Controls.Border", "", "\"actualWidth\": 200, \"actualHeight\": 40", [], [4])] : Array.Empty<string>()])
+        : Tree(family, [
+            Node(1, null, 0, "Microsoft.UI.Composition.ContainerVisual", "", "\"size\": [800, 600], \"isVisible\": true", [2, 3], [1]),
+            Node(2, 1, 1, "Microsoft.UI.Composition.SpriteVisual", "", "\"size\": [159.4, 32], \"isVisible\": true", [], linked ? [2] : []),
+            Node(3, 1, 1, "Microsoft.UI.Composition.ContainerVisual", "", "\"size\": [800, 500], \"isVisible\": false", [], linked ? [4] : []),
+            .. popup ? [Node(4, null, 0, "Microsoft.UI.Composition.ContainerVisual", "", "\"size\": [200, 40], \"isVisible\": true", [], [6])] : Array.Empty<string>()]);
+
+    /// <summary>The answer of a WinUI version that has no counters.</summary>
+    public const string NoCounts = """
+        { "schemaVersion": 1, "command": "snapshot resources", "resources": { "beforeStatus": "unavailable", "afterStatus": "unavailable", "afterHResult": -2147467262,
+          "rows": [
+            { "metric": "AllocCount", "resourceIndex": null, "isBytes": false, "before": null, "after": null, "resourceName": null, "isTracked": true, "delta": null },
+            { "metric": "AllocSize", "resourceIndex": null, "isBytes": true, "before": null, "after": null, "resourceName": null, "isTracked": true, "delta": null } ],
+          "beforeNote": null, "afterNote": null } }
+        """;
+
+    /// <summary>The answer of a WinUI version that counts what it creates.</summary>
+    public const string Counts = """
+        { "schemaVersion": 1, "command": "snapshot resources", "resources": { "beforeStatus": "unavailable", "afterStatus": "available", "afterHResult": 0,
+          "rows": [
+            { "metric": "AllocSize", "resourceIndex": null, "isBytes": true, "before": null, "after": 1048576, "resourceName": null, "isTracked": true, "delta": null },
+            { "metric": "TotalCreated", "resourceIndex": 3, "isBytes": false, "before": null, "after": 120, "resourceName": "WinUI.D2DBrush", "isTracked": true, "delta": null },
+            { "metric": "TotalDestroyed", "resourceIndex": 3, "isBytes": false, "before": null, "after": 0, "resourceName": "WinUI.D2DBrush", "isTracked": false, "delta": null },
+            { "metric": "LiveCount", "resourceIndex": 3, "isBytes": false, "before": null, "after": 0, "resourceName": "WinUI.D2DBrush", "isTracked": false, "delta": null },
+            { "metric": "TotalCreated", "resourceIndex": 17, "isBytes": false, "before": null, "after": 9, "resourceName": "WinUI.DCompSurfaceWrapper", "isTracked": true, "delta": null },
+            { "metric": "TotalDestroyed", "resourceIndex": 17, "isBytes": false, "before": null, "after": 7, "resourceName": "WinUI.DCompSurfaceWrapper", "isTracked": true, "delta": null },
+            { "metric": "LiveCount", "resourceIndex": 17, "isBytes": false, "before": null, "after": 2, "resourceName": "WinUI.DCompSurfaceWrapper", "isTracked": true, "delta": null } ],
+          "beforeNote": null, "afterNote": null } }
+        """;
+
+    private static string Tree(string family, params string[] nodes) => $$"""
+        { "schemaVersion": 1, "command": "snapshot tree", "snapshot": {{Header}}, "tree": "{{family}}", "nodes": [ {{string.Join(',', nodes)}} ] }
+        """;
+
+    private static string Node(int id, int? parent, int depth, string type, string name, string properties, int[] children, int[] matches) => $$"""
+        { "node": { "id": {{id}}, "rootId": 1, "parentId": {{parent?.ToString(CultureInfo.InvariantCulture) ?? "null"}}, "childIndex": 0, "type": "{{type}}", "name": "{{name}}",
+            "objectAddress": "0x21c89bc{{id:x4}}", "visualAddress": null, "diagnosticsHandle": "0x21c89bc{{id:x4}}", "properties": { {{properties}} } },
+          "depth": {{depth}}, "childIds": [ {{string.Join(',', children)}} ], "matchingIds": [ {{string.Join(',', matches)}} ] }
+        """;
+}

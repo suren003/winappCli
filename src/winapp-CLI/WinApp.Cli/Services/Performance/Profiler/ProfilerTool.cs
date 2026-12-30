@@ -62,6 +62,27 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
     public async Task<string> RunAsync(ProfilerInstallation profiler, IReadOnlyList<string> arguments, bool json, CancellationToken token,
         Action<string>? progress = null)
     {
+        var result = await ExecuteAsync(profiler, arguments, json, null, token, progress);
+        if (result.ExitCode == 3 && !string.IsNullOrWhiteSpace(result.StandardOutput))
+        {
+            // The answer says which data the recording lacks.
+            return result.StandardOutput;
+        }
+        if (result.ExitCode != 0)
+        {
+            throw Failure(profiler, result);
+        }
+        if (!json && progress is null && result.StandardError.Trim() is { Length: > 0 } notes)
+        {
+            await Console.Error.WriteLineAsync(notes);
+        }
+        return result.StandardOutput;
+    }
+
+    /// <summary>Runs one profiler command to its end and hands over each line it prints as soon as it is there.</summary>
+    public async Task<ProcessRunResult> ExecuteAsync(ProfilerInstallation profiler, IReadOnlyList<string> arguments, bool json,
+        Action<string>? onOutputLine, CancellationToken token, Action<string>? onErrorLine = null)
+    {
         var environment = new Dictionary<string, string>();
         // With --json nobody sees the profiler's one-time telemetry notice, so it sends nothing until it was shown.
         if (!TelemetryFactory.Get<ITelemetry>().IsTelemetryOn || (json && !TelemetryNoticeShown()))
@@ -71,13 +92,13 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
         ProcessRunResult result;
         try
         {
-            result = await runner.RunAsync(new(profiler.Executable, arguments, Environment: environment), onErrorLine: progress, cancellationToken: token);
+            result = await runner.RunAsync(new(profiler.Executable, arguments, Environment: environment), onOutputLine, onErrorLine, cancellationToken: token);
             if (result.ExitCode is NoDotNet or NoDotNetVersion && Environment.GetEnvironmentVariable("DOTNET_ROOT") is null &&
                 ProfilerSourceBuild.FindTool("dotnet.exe") is { } dotnet)
             {
                 // A .NET installed for one user is on PATH but unknown to programs that need it.
                 environment["DOTNET_ROOT"] = Path.GetDirectoryName(dotnet)!;
-                result = await runner.RunAsync(new(profiler.Executable, arguments, Environment: environment), onErrorLine: progress, cancellationToken: token);
+                result = await runner.RunAsync(new(profiler.Executable, arguments, Environment: environment), onOutputLine, onErrorLine, cancellationToken: token);
             }
         }
         catch (Win32Exception ex)
@@ -85,21 +106,14 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
             throw new ProfilerException(ProfilerException.Unavailable, $"WinUI Profiler could not be started: {ex.Message}", ex);
         }
         token.ThrowIfCancellationRequested();
-        if (result.ExitCode == 3 && !string.IsNullOrWhiteSpace(result.StandardOutput))
-        {
-            // The answer says which data the recording lacks.
-            return result.StandardOutput;
-        }
-        if (result.ExitCode == 0)
-        {
-            if (!json && progress is null && result.StandardError.Trim() is { Length: > 0 } notes)
-            {
-                await Console.Error.WriteLineAsync(notes);
-            }
-            return result.StandardOutput;
-        }
+        return result;
+    }
+
+    /// <summary>What to tell the user about a profiler command that ended with an error.</summary>
+    public static ProfilerException Failure(ProfilerInstallation profiler, ProcessRunResult result)
+    {
         var lines = result.StandardError.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        throw result.ExitCode switch
+        return result.ExitCode switch
         {
             NoDotNet or NoDotNetVersion => new ProfilerException(ProfilerException.Unavailable,
                 "WinUI Profiler needs the .NET 10 runtime. Install it with: winget install Microsoft.DotNet.Runtime.10"),

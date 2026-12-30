@@ -106,6 +106,13 @@ internal static class AtomicFile
     public static void Publish(string stagedPath, string destinationPath) =>
         ReplaceWithRetry(stagedPath, destinationPath);
 
+    /// <summary>
+    /// Moves a finished file to <paramref name="destinationPath"/>, or fails when there is a file already. A virus scanner
+    /// can still read what was just written, so a refusal is retried for a moment.
+    /// </summary>
+    public static void MoveNew(string sourcePath, string destinationPath) =>
+        ReplaceWithRetry(sourcePath, destinationPath, overwrite: false);
+
     /// <summary>Deletes a staged temp file that will not be published. Best effort.</summary>
     public static void DiscardStaged(string stagedPath) => TryDeleteLeftoverTemp(stagedPath);
 
@@ -159,7 +166,7 @@ internal static class AtomicFile
         return true;
     }
 
-    private static void ReplaceWithRetry(string sourcePath, string destinationPath, Action? onRenameRefused = null)
+    private static void ReplaceWithRetry(string sourcePath, string destinationPath, Action? onRenameRefused = null, bool overwrite = true)
     {
         var deadline = Environment.TickCount64 + (long)ReplaceRetryWindow.TotalMilliseconds;
         var delay = 1;
@@ -167,7 +174,7 @@ internal static class AtomicFile
         {
             try
             {
-                File.Move(sourcePath, destinationPath, overwrite: true);
+                File.Move(sourcePath, destinationPath, overwrite);
                 return;
             }
             catch (Exception ex) when (IsHeldOpenByAnotherHandle(ex) && Environment.TickCount64 < deadline)

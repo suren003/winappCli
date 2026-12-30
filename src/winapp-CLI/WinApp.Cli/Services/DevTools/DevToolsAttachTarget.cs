@@ -43,21 +43,23 @@ internal static class DevToolsAttachTarget
         }
     }
 
-    internal static string? WhyNot(int pid, string name, string? executablePath, IReadOnlyCollection<string> modules, string windowsDirectory)
+    /// <param name="rule">What the caller can work with, as the last sentence of the reason.</param>
+    internal static string? WhyNot(int pid, string name, string? executablePath, IReadOnlyCollection<string> modules, string windowsDirectory,
+        string rule = "DevTools attaches only to WinUI 3 apps.")
     {
         var who = $"{name} (PID {pid})";
         if (executablePath is not null && windowsDirectory.Length > 0 &&
             executablePath.StartsWith(Path.TrimEndingDirectorySeparator(windowsDirectory) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
         {
-            return $"{who} is part of Windows. DevTools attaches only to WinUI 3 apps.";
+            return $"{who} is part of Windows. {rule}";
         }
         if (!modules.Contains("Microsoft.UI.Xaml.dll", StringComparer.OrdinalIgnoreCase))
         {
-            return $"{who} has not loaded WinUI 3 (Microsoft.UI.Xaml.dll). DevTools attaches only to WinUI 3 apps.";
+            return $"{who} has not loaded WinUI 3 (Microsoft.UI.Xaml.dll). {rule}";
         }
         if (!modules.Any(module => WindowsAppSdkModules.Contains(module, StringComparer.OrdinalIgnoreCase)))
         {
-            return $"{who} uses WinUI 2, not WinUI 3 from the Windows App SDK. DevTools attaches only to WinUI 3 apps.";
+            return $"{who} uses WinUI 2, not WinUI 3 from the Windows App SDK. {rule}";
         }
         return null;
     }

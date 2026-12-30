@@ -13,9 +13,11 @@ namespace WinApp.Cli.Services.Performance.Profiler;
 internal sealed class ProfilerResult
 {
     public int SchemaVersion { get; init; } = 1;
-    public required string CaptureId { get; init; }
+    /// <summary>Null for a snapshot file outside a recording.</summary>
+    public required string? CaptureId { get; init; }
     public required string View { get; init; }
-    public required PerfRange Range { get; init; }
+    /// <summary>The part of the recording the rows are about. Null for snapshots, which have a time of their own.</summary>
+    public required PerfRange? Range { get; init; }
     public required PerfCoverage Coverage { get; init; }
     /// <summary>True when the recording hasn't ended, so the same question can have more to answer later.</summary>
     public bool? StillRecording { get; init; }
@@ -27,6 +29,8 @@ internal sealed class ProfilerResult
     public WaitsSummary? Waits { get; init; }
     /// <summary>The object whose events the rows are.</summary>
     public ObjectRow? Object { get; init; }
+    public SnapshotSummary? Snapshot { get; init; }
+    public SnapshotNodeDetails? Node { get; init; }
     public required List<ProfilerRow> Rows { get; init; }
     public int Returned => Rows.Count;
     public int Total { get; init; }
@@ -108,6 +112,10 @@ internal sealed record LongestWait(double FromMs, double Ms, string? WaitReason,
 [JsonDerivedType(typeof(FunctionRow))]
 [JsonDerivedType(typeof(CallRow))]
 [JsonDerivedType(typeof(WaitRow))]
+[JsonDerivedType(typeof(SnapshotRow))]
+[JsonDerivedType(typeof(TreeNodeRow))]
+[JsonDerivedType(typeof(ResourceCountRow))]
+[JsonDerivedType(typeof(AllocatorRow))]
 internal abstract record ProfilerRow(
     [property: JsonPropertyOrder(-2)] string? Id,
     [property: JsonPropertyOrder(-1)] string Kind);

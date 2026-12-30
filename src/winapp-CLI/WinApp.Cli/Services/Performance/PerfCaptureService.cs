@@ -15,6 +15,9 @@ namespace WinApp.Cli.Services.Performance;
 
 internal sealed class PerfCaptureService(IWinappDirectoryService directories, IAppLauncherService launcher)
 {
+    // Longer than a recorder needs to end a recording.
+    private static readonly TimeSpan SnapshotNoteTimeout = TimeSpan.FromSeconds(45);
+
     private string RegistryRoot => Path.Join(directories.GetGlobalWinappDirectory().FullName, "perf-control");
 
     /// <summary>Starts a worker as administrator. Tests replace it, because it can ask for approval.</summary>
@@ -257,6 +260,48 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
                 return finalized;
             }
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Notes a snapshot in <c>capture.json</c>. The recorder writes that file from its memory, so it takes the note as
+    /// long as it runs; after that nothing writes the file any more and winapp adds the note itself.
+    /// </summary>
+    public async Task<PerfCaptureDocument> NoteSnapshotAsync(string id, PerfSnapshotNote note)
+    {
+        var registration = ReadRegistration(Path.Join(RegistryRoot, id, "control.json"));
+        var started = Stopwatch.GetTimestamp();
+        while (registration.Worker is { } worker && IsRunning(worker))
+        {
+            using var attempt = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try
+            {
+                return await PerfControlChannel.SendAsync(registration, new(registration.Credential, "snapshot", Snapshot: note),
+                    attempt.Token);
+            }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException && Stopwatch.GetElapsedTime(started) < SnapshotNoteTimeout)
+            {
+                // The recorder doesn't answer while it writes the end of the trace.
+                await Task.Delay(100);
+            }
+        }
+        var capture = PerfCaptureDocument.Load(registration.Directory);
+        ValidateOwnership(registration, capture);
+        capture.AddSnapshot(note);
+        capture.Save();
+        return capture;
+    }
+
+    internal static bool IsRunning(PerfProcessIdentity identity)
+    {
+        try
+        {
+            using var process = identity.Open();
+            return !process.HasExited;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return false;
         }
     }
 

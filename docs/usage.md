@@ -2444,6 +2444,20 @@ the time of one frame went, `--view cpu` to see which functions used the CPU, an
 `--view waits` to see what the UI thread waited for. See
 [Explain a slow WinUI launch or frame](guides/winui-profiler-views.md).
 
+Use `perf snapshot` to save every element the app has, with its size and properties, in a
+running recording or in a file of its own:
+
+```powershell
+winapp perf snapshot $capture.id --name before
+winapp perf analyze .\traces\scenario --view tree
+winapp perf snapshot --app 1234 --output .\tree.json
+winapp perf analyze .\tree.json
+```
+
+`--every <seconds>` and `--count <number>` take several snapshots, and `--view snapshots` lists
+them. See
+[See which elements an app has](guides/winui-profiler-views.md#see-which-elements-an-app-has).
+
 ### ui
 
 Inspect and interact with running Windows app UIs using UI Automation (UIA). Run `winapp ui --help`

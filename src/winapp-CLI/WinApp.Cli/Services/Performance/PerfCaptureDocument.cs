@@ -43,6 +43,9 @@ internal sealed record PerfRuntime(string Path, string? FileVersion, string? Pro
 
 internal sealed class PerfCaptureDocument
 {
+    /// <summary>The most snapshots a recording can note; more would make capture.json too large to read again.</summary>
+    internal const int MaxSnapshots = 100;
+
     public int SchemaVersion { get; set; } = 1;
     public required string Id { get; set; }
     public required string Directory { get; set; }
@@ -95,6 +98,21 @@ internal sealed class PerfCaptureDocument
     public string[] TraceFiles { get; set; } = [];
     [JsonIgnore]
     public bool Finalized => State is "completed" or "failed";
+
+    /// <summary>Notes a snapshot once, so that winapp can send the same note again when it got no answer.</summary>
+    public void AddSnapshot(PerfSnapshotNote note)
+    {
+        Snapshots ??= [];
+        if (Snapshots.Any(known => string.Equals(known?.File, note.File, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+        if (Snapshots.Count >= MaxSnapshots)
+        {
+            throw new ArgumentException($"A recording can have at most {MaxSnapshots} snapshots.");
+        }
+        Snapshots.Add(note);
+    }
 
     public void Save() => AtomicFile.WriteAllText(Path.Join(Directory, "capture.json"),
         JsonSerializer.Serialize(this, PerfJsonContext.Default.PerfCaptureDocument));
@@ -189,7 +207,7 @@ internal static class PerfProfileModes
 
 internal sealed record PerfControlRequest(string Credential, string Operation,
     PerfProcessIdentity? Target = null, string? Name = null, string? StartupCoverage = null, bool DebuggerAttached = false,
-    PerfEtwScope? Scope = null, PerfProcessIdentity? Launcher = null);
+    PerfEtwScope? Scope = null, PerfProcessIdentity? Launcher = null, PerfSnapshotNote? Snapshot = null);
 internal sealed record PerfControlResponse(PerfCaptureDocument? Capture, string? Error = null);
 internal sealed record PerfControlRegistration(string Id, string Directory, string Credential,
     Guid SessionId, int DurationSec, int MaxSizeMiB, PerfProcessIdentity? Worker = null, PerfProcessIdentity? Target = null,

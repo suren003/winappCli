@@ -34,7 +34,13 @@ internal sealed class FakeProfiler : IProcessRunner
         ["timeline"] = _ => Json(Timeline),
         ["events"] = _ => Json(Events),
         ["summary"] = _ => Json(Summary),
+        ["snapshot list"] = FakeSnapshots.List,
+        ["snapshot tree"] = args => Json(FakeSnapshots.Tree(Option(args, "--tree")!)),
+        ["snapshot resources"] = _ => Json(FakeSnapshots.NoCounts),
     };
+
+    /// <summary>Stands in for <c>snapshot capture</c>, which prints a line for each finished file while it works.</summary>
+    public Func<string[], Action<string>, CancellationToken, Task<ProcessRunResult>>? Capture { get; set; }
 
     public IEnumerable<string> Commands => Runs.Select(run => run[0]);
 
@@ -71,16 +77,26 @@ internal sealed class FakeProfiler : IProcessRunner
         {
             File.WriteAllText(Option(arguments, "--out")!, "a session");
         }
-        return Task.FromResult(Answers[arguments[0]](arguments));
+        if (arguments is ["snapshot", "capture", ..])
+        {
+            return Capture!(arguments, onOutputLine!, cancellationToken);
+        }
+        var command = arguments[0] == "snapshot" ? "snapshot " + arguments[1] : arguments[0];
+        return Task.FromResult(Answers[command](arguments));
     }
 
     public static string? Option(string[] arguments, string name) =>
         Array.IndexOf(arguments, name) is >= 0 and var index ? arguments[index + 1] : null;
 
     /// <summary>Makes a folder that looks like a profiler build.</summary>
-    public static string Install(DirectoryInfo parent, string name = "profiler-build")
+    /// <param name="full">With the parts that connect to an app.</param>
+    public static string Install(DirectoryInfo parent, string name = "profiler-build", bool full = false)
     {
         var folder = parent.CreateSubdirectory(name).FullName;
+        if (full)
+        {
+            File.WriteAllText(Path.Join(Directory.CreateDirectory(Path.Join(folder, "ConnectionPayloads")).FullName, "manifest.json"), "{}");
+        }
         foreach (var file in new[] { ProfilerToolCache.Executable, "WinUIProfiler.Cli.dll", "WinUIProfiler.Core.dll" })
         {
             File.WriteAllText(Path.Join(folder, file), name);

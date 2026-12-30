@@ -332,6 +332,8 @@ internal sealed class ProfilerSession : IAsyncDisposable
     /// <summary>Whether the events themselves are there, and not only the session that was read from them.</summary>
     public bool HasTrace => StillRecording || Capture.TraceFiles.Any(name => File.Exists(Path.Join(Capture.Directory, name)));
 
+    public string SessionPath => Path.Join(_folder, ProfilerSessions.SessionFileName);
+
     public string LaunchStepsPath => Path.Join(_folder, PerfLaunchSteps.FileName);
 
     public double ToCapture(double sessionMs) => sessionMs + _offsetMs;
@@ -375,8 +377,7 @@ internal sealed class ProfilerSession : IAsyncDisposable
         {
             return kept;
         }
-        var text = await _tool.RunAsync(_profiler, [command, Path.Join(_folder, ProfilerSessions.SessionFileName), .. options, "--json"],
-            _json, token, progress);
+        var text = await _tool.RunAsync(_profiler, [command, SessionPath, .. options, "--json"], _json, token, progress);
         var answer = ParseOptional(text, type);
         if (keepAs is not null)
         {

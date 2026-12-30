@@ -20,18 +20,21 @@ internal sealed class ProfilerFindings
     public CpuSummary? Cpu { get; init; }
     public WaitsSummary? Waits { get; init; }
     public ObjectRow? Object { get; init; }
+    public SnapshotSummary? Snapshot { get; init; }
+    public SnapshotNodeDetails? Node { get; init; }
     /// <summary>Why the recording can't answer the question.</summary>
     public string? Unavailable { get; init; }
     public string[] Limitations { get; init; } = [];
 }
 
 /// <summary>The views of <c>winapp perf analyze</c> that WinUI Profiler answers.</summary>
-internal sealed class ProfilerQuery(ProfilerSessions sessions)
+internal sealed class ProfilerQuery(ProfilerSessions sessions, SnapshotViews snapshots)
 {
     /// <param name="Options">The options the view takes besides <c>--limit</c>, <c>--offset</c> and <c>--max-bytes</c>.</param>
     /// <param name="NeedsFrameIds">Whether its answer names frames the way winapp's other views do.</param>
+    /// <param name="Read">Null for the views that don't need the recording's events. <see cref="SnapshotViews"/> answers them.</param>
     private sealed record View(string[] Options, bool NeedsFrameIds,
-        Func<ProfilerSession, PerfQueryOptions, CancellationToken, Task<ProfilerFindings>> Read)
+        Func<ProfilerSession, PerfQueryOptions, CancellationToken, Task<ProfilerFindings>>? Read)
     {
         /// <summary>What <c>--sort</c> accepts.</summary>
         public string[] Sorts { get; init; } = [];
@@ -54,6 +57,9 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
         ["regions"] = new(["--id", "--thread", .. Range], true, RegionsView.ReadAsync) { Validate = RegionsView.Validate },
         ["objects"] = new(["--id", "--element", "--family", "--type", "--filter"], false, ObjectsView.ReadAsync) { Validate = ObjectsView.Validate },
         ["raw-events"] = new(["--id", "--thread", "--family", "--filter", .. Range], true, RawEventsView.ReadAsync) { Validate = RawEventsView.Validate },
+        ["snapshots"] = new([], false, null),
+        ["tree"] = new(["--id", "--family", "--element", "--type", "--filter", "--depth"], false, null) { Validate = SnapshotViews.ValidateTree },
+        ["tree-resources"] = new(["--id"], false, null),
     };
 
     public static IEnumerable<string> ViewNames => Views.Keys;
@@ -114,31 +120,51 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions)
         view.Validate?.Invoke(options);
     }
 
+    /// <summary>Whether the rows belong together, so that a page of ten would show too little.</summary>
+    internal static bool NeedsLongPages(PerfQueryOptions options) => options.View switch
+    {
+        "launch" or "snapshots" or "tree" or "tree-resources" => true,
+        "cpu" => options.Depth is not null || options.Filter is not null,
+        _ => false,
+    };
+
     public async Task<ProfilerResult> ExecuteAsync(string directory, PerfQueryOptions options, bool json, CancellationToken token)
     {
         var view = Views[options.View];
+        if (view.Read is not { } read)
+        {
+            return await snapshots.ExecuteAsync(directory, options, json, token);
+        }
         var capture = PerfCaptureDocument.Load(directory);
         view.Check?.Invoke(capture);
         // A wrong marker shouldn't cost the time to read the recording.
         _ = SelectedRange(capture, options, new(double.MinValue, double.MaxValue));
         await using var session = await sessions.OpenAsync(capture, view.NeedsFrameIds, json, token);
         await ProfilerSymbols.AddAsync(session, options, json, token);
-        var findings = await view.Read(session, options, token);
+        return Page(await read(session, options, token), options, session.Capture.Id, session.Whole, session.Coverage, session.StillRecording);
+    }
+
+    /// <summary>One page of what a view found, no longer than the options allow.</summary>
+    internal static ProfilerResult Page(ProfilerFindings findings, PerfQueryOptions options, string? captureId, PerfRange? whole,
+        PerfCoverage coverage, bool stillRecording)
+    {
         var rows = findings.Total is null ? findings.Rows.Skip(options.Offset).Take(options.Limit).ToList() : [.. findings.Rows];
         var total = (int)Math.Min(findings.Total ?? findings.Rows.Count, int.MaxValue);
         var result = new ProfilerResult
         {
-            CaptureId = session.Capture.Id,
+            CaptureId = captureId,
             View = options.View,
-            Range = findings.Range ?? session.Whole,
-            Coverage = session.Coverage,
-            StillRecording = session.StillRecording ? true : null,
+            Range = findings.Range ?? whole,
+            Coverage = coverage,
+            StillRecording = stillRecording ? true : null,
             Unavailable = findings.Unavailable,
             Launch = findings.Launch,
             Explain = findings.Explain,
             Cpu = findings.Cpu,
             Waits = findings.Waits,
             Object = findings.Object,
+            Snapshot = findings.Snapshot,
+            Node = findings.Node,
             Rows = rows,
             Total = total,
             Offset = options.Offset,

@@ -24,7 +24,12 @@ internal sealed partial class PerfCommand
             Console.Out.WriteLine(JsonSerializer.Serialize(result, ProfilerResultContext.Default.ProfilerResult));
             return CoverageExitCode(result.Coverage, json);
         }
-        console.MarkupLineInterpolated($"[dim]Capture {result.CaptureId}: {result.View}, {result.Range.FromMs:F2}-{result.Range.ToMs:F2} ms[/]");
+        if (result.Range is not { } range)
+        {
+            PrintSnapshotView(parse, console, directory, result);
+            return CoverageExitCode(result.Coverage, json);
+        }
+        console.MarkupLineInterpolated($"[dim]Capture {result.CaptureId}: {result.View}, {range.FromMs:F2}-{range.ToMs:F2} ms[/]");
         if (result.StillRecording == true)
         {
             console.WriteLine("Still recording. This is what the app did so far.");
