@@ -2478,6 +2478,15 @@ launch. For anything else, name one frame or region for each recording. The exit
 when the app got slower. See
 [Compare before and after a change](guides/winui-profiler-views.md#compare-before-and-after-a-change).
 
+```powershell
+winapp perf import .\startup.etl
+winapp perf import .\startup.etl --app MyApp --output .\traces\startup
+```
+
+`perf import` makes a capture from a trace of Windows Performance Recorder, PerfView, or WinUI
+Profiler, so that `perf analyze` can read it. Without `--app`, it lists the apps in the file. See
+[Import a recording from another tool](guides/winui-profiler-views.md#import-a-recording-from-another-tool).
+
 ### ui
 
 Inspect and interact with running Windows app UIs using UI Automation (UIA). Run `winapp ui --help`

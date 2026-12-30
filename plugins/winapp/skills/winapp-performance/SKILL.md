@@ -7,6 +7,8 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
 
 1. Read the [WinUI performance guide](https://github.com/microsoft/WinAppCli/blob/main/docs/guides/winui-performance.md)
    for capture limits, query options, partial-result handling, privacy and interpretation.
+   If the user already has a trace from another tool, such as `wpr`, PerfView or WinUI Profiler,
+   [import it](references/profiler-views.md#recording-from-another-tool) and go on with step 6.
 2. Use the existing app PID when possible. Start with
    `winapp perf start --app <pid> --output <empty-directory> --json`.
    `--app` also accepts a process name or window title using the same matching

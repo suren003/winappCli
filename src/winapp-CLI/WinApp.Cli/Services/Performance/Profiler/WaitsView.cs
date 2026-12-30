@@ -71,6 +71,10 @@ internal static class WaitsView
         }
         var interval = options.Id is { } id ? await ProfilerIntervals.FindWholeAsync(session, id, token) : null;
         var row = interval?.Row ?? await RangeAsync(session, options, token);
+        if (CpuView.WhyMissing(session.Capture, row.FromMs!.Value, "thread waits") is { } missing)
+        {
+            return new() { Rows = [], Range = new(row.FromMs.Value, row.ToMs!.Value), Unavailable = missing };
+        }
         var app = await session.AppCodeAsync(token);
         var asked = options.Symbols || options.SymbolPath is not null;
         var symbols = asked || app.HasSymbolFile ? ProfilerSymbols.SearchPath(app.Executable, options.SymbolPath, options.Symbols) : null;

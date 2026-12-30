@@ -59,7 +59,7 @@ internal sealed class AppCode
 
     public static async Task<AppCode> ReadAsync(ProfilerSession session, CancellationToken token)
     {
-        var cpu = session.AskOptionalAsync("cpu", ["--top", "1"], ProfilerAnswersContext.Default.CpuAnswer, "modules", token);
+        var cpu = session.CpuAsync(["--top", "1"], "modules", token);
         var dlls = session.AskAsync("dlls", ["--count", "0"], ProfilerAnswersContext.Default.DllsAnswer, "dlls", token);
         await Task.WhenAll(cpu, dlls);
         return new(session.Info.ProcessName, (await cpu)?.Modules ?? [], (await dlls).Dlls.Select(dll => dll.Path))

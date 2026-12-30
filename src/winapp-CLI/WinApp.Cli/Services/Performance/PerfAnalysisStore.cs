@@ -47,6 +47,13 @@ internal static class PerfAnalysisStore
     public static PerfAnalysis Open(string directory, CancellationToken token, TimeSpan wait = default)
     {
         var capture = PerfCaptureDocument.Load(directory);
+        if (capture.Imported is not null && !CanOpen(capture))
+        {
+            throw new InvalidDataException((capture.TraceFiles.Length == 0
+                ? "This recording was imported from a WinUI Profiler session, without the trace that this view reads."
+                : "This view reads the trace, which is missing or larger than 1 GB.") +
+                $" These views work: {string.Join(", ", Profiler.ProfilerQuery.ViewsOf(capture))}.");
+        }
         if (!capture.Finalized || capture.Target is null || capture.ReadyQpc is null || capture.TraceFiles.Length == 0)
         {
             throw new InvalidDataException("Stop the capture before analysis. It must contain a target, QPC calibration, and ETL files.");
@@ -159,6 +166,11 @@ internal static class PerfAnalysisStore
                         if (++manifest.TargetRecords >= 5_000_000)
                         {
                             throw new PerfAnalysisLimitException("Five-million target-record limit reached.");
+                        }
+                        // What an imported trace still has from before the part that the recorder kept completely.
+                        if (capture.Imported is not null && raw.Qpc < capture.ReadyQpc)
+                        {
+                            return;
                         }
                         var e = raw.Provider == PerfProviders.Clr
                             ? ClrGcEventDecoder.Decode(raw, "v" + manifest.TargetRecords, capture.ReadyQpc!.Value, capture.Frequency)
@@ -279,9 +291,16 @@ internal static class PerfAnalysisStore
         {
             yield return capture.Error ?? "The capture did not complete normally.";
         }
-        if (capture.EventsLost != 0 || capture.BuffersLost != 0 || eventsLostWhileReading != 0)
+        // A session of WinUI Profiler counts lost events, but not lost buffers.
+        var buffersLost = capture.Imported is { Session: true } ? capture.BuffersLost ?? 0 : capture.BuffersLost;
+        if (capture.EventsLost != 0 || buffersLost != 0 || eventsLostWhileReading != 0)
         {
             yield return "Recording events were lost, or the recorder could not confirm whether any were lost.";
+        }
+        if (capture.Imported is not null)
+        {
+            // The remaining reasons are about the way winapp records.
+            yield break;
         }
         if (capture.TargetExited)
         {

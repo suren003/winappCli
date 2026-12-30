@@ -8,14 +8,17 @@ namespace WinApp.Cli.Services.Performance.Profiler;
 /// <summary>When the app reached each step of its start.</summary>
 internal static class LaunchView
 {
-    public static bool IsRecorded(PerfCaptureDocument capture) => capture.Mode == PerfProfileModes.Elevated &&
+    public static bool IsRecorded(PerfCaptureDocument capture) =>
+        capture.Mode is PerfProfileModes.Elevated or PerfProfileModes.Imported &&
         capture.StartupCoverage.StartsWith("recorded from launch", StringComparison.Ordinal);
 
     public static void Check(PerfCaptureDocument capture)
     {
         if (!IsRecorded(capture))
         {
-            throw new InvalidDataException("This recording began after the app had started, so it has no launch. " +
+            throw new InvalidDataException((capture.Imported is null
+                ? "This recording began after the app had started, so it has no launch. "
+                : "The imported file doesn't have the start of this app, so it has no launch. ") +
                 "Record one with 'winapp run <app> --profile <new folder> --profile-mode elevated', " +
                 "or without the app's project with 'winapp perf start --launch <exe or app ID> --output <new folder>'.");
         }

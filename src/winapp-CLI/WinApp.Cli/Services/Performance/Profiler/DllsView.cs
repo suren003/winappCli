@@ -14,7 +14,7 @@ internal static class DllsView
     {
         var range = ProfilerQuery.SelectedRange(session.Capture, options, session.Whole);
         List<string> arguments = ["--offset", options.Offset.ToString(CultureInfo.InvariantCulture), "--count", options.Limit.ToString(CultureInfo.InvariantCulture)];
-        if (range != session.Whole)
+        if (!session.IsWhole(range))
         {
             arguments.AddRange(["--from-ms", session.ToSession(range.FromMs).ToString("R", CultureInfo.InvariantCulture),
                 "--to-ms", session.ToSession(range.ToMs).ToString("R", CultureInfo.InvariantCulture)]);
@@ -50,6 +50,7 @@ internal static class DllsView
                     ? "Disk reads count how often Windows had to read a part of the DLL from the disk while the app used it."
                     : "This recording doesn't say how often Windows read the DLLs from the disk.",
                 .. answer.Note is { } note ? [note] : Array.Empty<string>(),
+                .. CpuView.WhyMissing(session.Capture, range.FromMs, "DLL loads") is { } missing ? [missing] : Array.Empty<string>(),
             ],
         };
     }

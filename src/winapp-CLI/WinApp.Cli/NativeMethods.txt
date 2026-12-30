@@ -51,6 +51,9 @@ DBG_CONTINUE
 DBG_EXCEPTION_NOT_HANDLED
 GetShortPathName
 GetFullPathName
+CopyFileEx
+GetDiskFreeSpaceEx
+QueryDosDevice
 GetForegroundWindow
 GetDpiForWindow
 GetWindowDpiAwarenessContext

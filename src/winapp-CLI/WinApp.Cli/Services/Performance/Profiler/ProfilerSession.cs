@@ -96,10 +96,14 @@ internal sealed class ProfilerSessions(ProfilerTool tool, PerfCaptureService cap
     {
         var folder = Path.Join(capture.Directory, FolderName);
         using var exclusive = PerfAnalysisStore.AcquireLock(capture.Directory, ".profiler.lock", LockTimeout, token);
+        if (capture.Imported is { Session: true })
+        {
+            return await OpenImportedAsync(capture, profiler, folder, analysis, json, token);
+        }
         var existing = ReadManifest(folder);
         if (OnlyTrace(capture, capture.TraceFiles) is not { } trace)
         {
-            // Someone shared the recording without its trace, or it was imported from a session file.
+            // Someone shared the recording without its trace.
             return existing?.Session is { } kept
                 ? new(tool, profiler, capture, folder, kept, analysis, json)
                 : throw new InvalidDataException("The capture has no trace.etl, and no finished session in its profiler folder to use instead.");
@@ -153,6 +157,47 @@ internal sealed class ProfilerSessions(ProfilerTool tool, PerfCaptureService cap
         }
     }
 
+    /// <summary>
+    /// Opens a session file that the user imported. The capture has the only copy of it, so no profiler version replaces or
+    /// deletes it. Only the answers that an earlier version gave are asked again.
+    /// </summary>
+    private async Task<ProfilerSession> OpenImportedAsync(PerfCaptureDocument capture, ProfilerInstallation profiler, string folder,
+        Task<PerfAnalysis>? analysis, bool json, CancellationToken token)
+    {
+        var file = new FileInfo(Path.Join(folder, SessionFileName));
+        if (!file.Exists)
+        {
+            throw new InvalidDataException($"The imported session file is missing: {file.FullName}. Import it again into a new folder.");
+        }
+        var launchSteps = LaunchSteps(capture.Directory);
+        ProfilerManifest Manifest(ProfilerSessionInfo? session) => new()
+        {
+            CaptureId = capture.Id,
+            Profiler = profiler.Identity,
+            Trace = SessionFileName,
+            TraceBytes = file.Length,
+            TraceWrittenUtc = file.LastWriteTimeUtc,
+            LaunchStepsHash = Convert.ToHexString(SHA256.HashData(launchSteps)),
+            Session = session,
+        };
+        if (ReadManifest(folder) is { Session: { } current } existing && existing.SameSource(Manifest(null)))
+        {
+            return new(tool, profiler, capture, folder, current, analysis, json);
+        }
+        EnsureOwnFilesOnly(folder);
+        PerfAnalysisStore.CheckRegularFile(file.FullName, long.MaxValue);
+        var session = ProfilerSession.Parse(await tool.RunAsync(profiler, ["info", file.FullName, "--json"], json, token),
+            ProfilerAnswersContext.Default.ProfilerSessionInfo);
+        foreach (var answer in Directory.GetFiles(folder, "*.json"))
+        {
+            File.Delete(answer);
+        }
+        await File.WriteAllBytesAsync(Path.Join(folder, PerfLaunchSteps.FileName), launchSteps, token);
+        AtomicFile.WriteAllText(Path.Join(folder, "manifest.json"),
+            JsonSerializer.Serialize(Manifest(session), ProfilerFilesContext.Default.ProfilerManifest));
+        return new(tool, profiler, capture, folder, session, analysis, json);
+    }
+
     /// <summary>Reads a copy of what is recorded so far. Nothing of it is kept, because the next question has more to read.</summary>
     private async Task<ProfilerSession> OpenRunningAsync(PerfCaptureDocument capture, ProfilerInstallation profiler, bool json,
         CancellationToken token)
@@ -183,12 +228,15 @@ internal sealed class ProfilerSessions(ProfilerTool tool, PerfCaptureService cap
         [
             "record", trace,
             "--pid", capture.Target!.Pid.ToString(CultureInfo.InvariantCulture),
-            "--creation-time", capture.Target.CreationUtc.ToFileTimeUtc().ToString(CultureInfo.InvariantCulture),
             "--markers", markers,
             "--limit-mb", SessionLimitMegabytes.ToString(CultureInfo.InvariantCulture),
             "--out", Path.Join(folder, SessionFileName),
             "--json",
         ];
+        if (capture.Imported is not { TargetStartKnown: false })
+        {
+            arguments.AddRange(["--creation-time", capture.Target.CreationUtc.ToFileTimeUtc().ToString(CultureInfo.InvariantCulture)]);
+        }
         if (capture.Launcher is { } launcher)
         {
             arguments.AddRange(["--launcher", launcher.Pid.ToString(CultureInfo.InvariantCulture)]);
@@ -318,7 +366,8 @@ internal sealed class ProfilerSession : IAsyncDisposable
         Info = info;
         Coverage = CreateCoverage();
         var end = capture.StopQpc ?? (StillRecording ? Stopwatch.GetTimestamp() : ready + capture.DurationSec * frequency);
-        Whole = new(Math.Min(0, _offsetMs), (end - ready) * 1000.0 / frequency);
+        // The events that an imported recording still has from before 0 aren't complete.
+        Whole = new(capture.Imported is null ? Math.Min(0, _offsetMs) : 0, (end - ready) * 1000.0 / frequency);
     }
 
     public PerfCaptureDocument Capture { get; }
@@ -344,6 +393,14 @@ internal sealed class ProfilerSession : IAsyncDisposable
 
     /// <summary>The whole recording, on the clock of winapp's other views.</summary>
     public PerfRange Whole { get; }
+
+    /// <summary>
+    /// Whether an imported recording still has some of the events from before its time 0. The recorder replaced the others.
+    /// </summary>
+    public bool HasOlderEvents => Capture.Imported is not null && _offsetMs < -1;
+
+    /// <summary>Whether the profiler needs no range to answer for exactly this part.</summary>
+    public bool IsWhole(PerfRange range) => range == Whole && !HasOlderEvents;
 
     /// <summary>winapp's own analysis of the same recording, or null when it can't read the trace.</summary>
     public async Task<PerfAnalysis?> AnalysisAsync(CancellationToken token) => _analysis is not null
@@ -388,6 +445,12 @@ internal sealed class ProfilerSession : IAsyncDisposable
         return answer;
     }
 
+    /// <summary>Asks for the functions of the CPU samples. Null when the recording has none.</summary>
+    public async Task<CpuAnswer?> CpuAsync(IEnumerable<string> options, string? keepAs, CancellationToken token) =>
+        // To the profiler it's an error when an imported session came without the file they are in.
+        Capture is { Imported.Session: true, Stacks: null } ? null
+            : await AskOptionalAsync("cpu", options, ProfilerAnswersContext.Default.CpuAnswer, keepAs, token);
+
     internal T? ReadKept<T>(string fileName, JsonTypeInfo<T> type)
     {
         var path = Path.Join(_folder, fileName);
@@ -425,7 +488,8 @@ internal sealed class ProfilerSession : IAsyncDisposable
 
     internal static T Parse<T>(string text, JsonTypeInfo<T> type) => ParseOptional(text, type) ?? throw Unreadable("The answer is empty.");
 
-    private static T? ParseOptional<T>(string text, JsonTypeInfo<T> type)
+    /// <summary>Like <see cref="Parse"/>, for a command that answers <c>null</c> when the session has no such data.</summary>
+    internal static T? ParseOptional<T>(string text, JsonTypeInfo<T> type)
     {
         try
         {

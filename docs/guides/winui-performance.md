@@ -736,8 +736,9 @@ An elevated recording also keeps `markers.json`, the
 Windows tools such as WPA or PerfView may need manifests matching the recorded
 WinUI runtime to interpret legacy events.
 
-Offline analysis requires a winapp capture directory, not an arbitrary ETL file.
-It creates a disposable `analysis` cache with `manifest.json`, `events.ndjson`,
+Offline analysis works on a winapp capture directory. To get one from an ETL file of another
+tool, [import the file](winui-profiler-views.md#import-a-recording-from-another-tool).
+The analysis creates a disposable `analysis` cache with `manifest.json`, `events.ndjson`,
 `calls.ndjson`, `elements.ndjson`, and `gc.ndjson`. Unchanged captures reuse the cache without
 decoding ETL again; content fingerprints detect changed inputs. If cache integrity
 checks fail, remove **only** that capture's `analysis` directory and analyze again.

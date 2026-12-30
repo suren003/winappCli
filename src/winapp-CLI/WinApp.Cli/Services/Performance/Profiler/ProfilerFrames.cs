@@ -30,6 +30,11 @@ internal static class ProfilerFrames
     public static async Task<List<ProfilerFrame>> ReadAsync(ProfilerSession session, CancellationToken token)
     {
         var frames = await session.AskAsync("frames", [], ProfilerAnswersContext.Default.ListFrameAnswer, "frames", token);
+        if (session.HasOlderEvents)
+        {
+            // With events missing in between, their start and end may not belong together.
+            frames.RemoveAll(frame => session.ToCapture(frame.StartMilliseconds ?? frame.EndMilliseconds) < 0);
+        }
         var ids = await ReadIdsAsync(session, frames, token);
         return [.. frames.Select(frame => new ProfilerFrame(ids.GetValueOrDefault(frame.FrameId) ?? ProfilerId(frame), frame))];
     }

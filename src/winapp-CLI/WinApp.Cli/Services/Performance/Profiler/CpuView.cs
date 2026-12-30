@@ -64,15 +64,24 @@ internal static class CpuView
             { Sort: "inclusive" } => ["--functions", "--sort", "inclusive", "--count", Number(options.Offset + options.Limit + DeepestSample)],
             _ => ["--functions", "--sort", "self", "--offset", Number(options.Offset), "--count", Number(options.Limit)],
         });
-        var answer = await session.AskOptionalAsync("cpu", arguments, ProfilerAnswersContext.Default.CpuAnswer, null, token);
+        var answer = await session.CpuAsync(arguments, null, token);
         if (answer is not { Sampling.Samples: > 0 })
         {
             return new() { Rows = [], Range = range, Unavailable = NotRecorded };
         }
+        var missing = WhyMissing(session.Capture, (range ?? session.Whole).FromMs);
+        if (missing is not null && answer.Samples == 0)
+        {
+            return new() { Rows = [], Range = range, Unavailable = missing };
+        }
 
         List<ProfilerRow> rows = [];
         var total = answer.Functions?.Total;
-        List<string> limitations = [SamplesNote(answer.Sampling.IntervalMs)];
+        List<string> limitations = [SamplesNote(session.Capture, answer.Sampling.IntervalMs)];
+        if (missing is not null)
+        {
+            limitations.Add(missing);
+        }
         if (answer.Function is { } calls)
         {
             if (calls.Selected is not null)
@@ -131,8 +140,19 @@ internal static class CpuView
     }
 
     /// <summary>How exact the times of functions are.</summary>
-    internal static string SamplesNote(double? intervalMs) => string.Create(CultureInfo.InvariantCulture,
-        $"Functions come from samples of the running threads{(intervalMs is { } every ? $", one every {every:0.###} ms" : "")}. Short calls can be missing.");
+    internal static string SamplesNote(PerfCaptureDocument capture, double? intervalMs) => string.Create(CultureInfo.InvariantCulture,
+        $"Functions come from samples of the running threads{(intervalMs is { } every ? $", one every {every:0.###} ms" : "")}. Short calls can be missing.") +
+        // An imported recording can have samples only.
+        (capture.Stacks is null ? " The recording has no call stacks, so a function's time leaves out what it called." : "");
+
+    /// <summary>
+    /// What to say about a time that begins before an imported recording has all events of a kind that Windows' kernel records.
+    /// Null when it doesn't.
+    /// </summary>
+    internal static string? WhyMissing(PerfCaptureDocument capture, double fromMs, string what = "CPU samples") =>
+        capture.Imported?.CpuFromMs is { } first && fromMs < first
+            ? string.Create(CultureInfo.InvariantCulture, $"Before {first:N1} ms, the recording has no {what} or only some of them.")
+            : null;
 
     /// <summary>The thread and the time the options select; null for all threads and the whole recording.</summary>
     private static async Task<(int? Thread, PerfRange? Range)> SelectAsync(ProfilerSession session, PerfQueryOptions options, CancellationToken token)
@@ -143,7 +163,7 @@ internal static class CpuView
             return (interval.ThreadId, new(interval.FromMs!.Value, interval.ToMs!.Value));
         }
         var range = ProfilerQuery.SelectedRange(session.Capture, options, session.Whole);
-        return ((int?)options.Thread, range == session.Whole ? null : range);
+        return ((int?)options.Thread, session.IsWhole(range) ? null : range);
     }
 
     /// <summary>Whether it only starts the app, a thread or the message loop: it's in nearly all samples, but does little itself.</summary>

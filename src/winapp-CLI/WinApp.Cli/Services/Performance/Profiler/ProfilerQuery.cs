@@ -26,7 +26,7 @@ internal sealed class ProfilerFindings
     public SnapshotNodeDetails? Node { get; init; }
     /// <summary>Why the recording can't answer the question.</summary>
     public string? Unavailable { get; init; }
-    public string[] Limitations { get; init; } = [];
+    public string[] Limitations { get; set; } = [];
 }
 
 /// <summary>The views of <c>winapp perf analyze</c> that WinUI Profiler answers.</summary>
@@ -42,6 +42,8 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions, SnapshotViews sna
         public string[] Sorts { get; init; } = [];
         /// <summary>Refuses option values the view can't use.</summary>
         public Action<PerfQueryOptions>? Validate { get; init; }
+        /// <summary>Whether a recording has what the view shows. Null when every recording does.</summary>
+        public Func<PerfCaptureDocument, bool>? IsRecorded { get; init; }
         /// <summary>Refuses recordings the view can't answer for.</summary>
         public Action<PerfCaptureDocument>? Check { get; init; }
     }
@@ -51,25 +53,65 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions, SnapshotViews sna
 
     private static readonly Dictionary<string, View> Views = new(StringComparer.Ordinal)
     {
-        ["launch"] = new([], true, LaunchView.ReadAsync) { Check = LaunchView.Check },
+        ["launch"] = new([], true, LaunchView.ReadAsync) { IsRecorded = LaunchView.IsRecorded, Check = LaunchView.Check },
         ["explain"] = new(["--id", "--thread", "--min-frame-ms", .. Symbols, .. Range], true, ExplainView.ReadAsync) { Validate = ExplainView.Validate },
-        ["cpu"] = new(["--id", "--thread", "--filter", "--sort", "--depth", .. Symbols, .. Range], false, CpuView.ReadAsync) { Sorts = ["self", "inclusive"], Validate = CpuView.Validate },
-        ["waits"] = new(["--id", "--thread", .. Symbols, .. Range], true, WaitsView.ReadAsync) { Validate = WaitsView.Validate },
-        ["dlls"] = new(["--filter", "--sort", .. Range], false, DllsView.ReadAsync) { Sorts = [DllsView.DiskReads] },
+        ["cpu"] = new(["--id", "--thread", "--filter", "--sort", "--depth", .. Symbols, .. Range], false, CpuView.ReadAsync)
+        {
+            Sorts = ["self", "inclusive"],
+            IsRecorded = HasFunctions,
+            Validate = CpuView.Validate,
+        },
+        ["waits"] = new(["--id", "--thread", .. Symbols, .. Range], true, WaitsView.ReadAsync)
+        {
+            IsRecorded = capture => capture.Waits == true,
+            Validate = WaitsView.Validate,
+        },
+        ["dlls"] = new(["--filter", "--sort", .. Range], false, DllsView.ReadAsync)
+        {
+            Sorts = [DllsView.DiskReads],
+            IsRecorded = capture => capture.Imported?.DllLoads ?? HasFunctions(capture),
+        },
         ["regions"] = new(["--id", "--thread", .. Range], true, RegionsView.ReadAsync) { Validate = RegionsView.Validate },
         ["objects"] = new(["--id", "--element", "--family", "--type", "--filter"], false, ObjectsView.ReadAsync) { Validate = ObjectsView.Validate },
         ["raw-events"] = new(["--id", "--thread", "--family", "--filter", .. Range], true, RawEventsView.ReadAsync) { Validate = RawEventsView.Validate },
-        ["composition"] = new(["--id", "--family"], false, CompositionView.ReadAsync) { Validate = CompositionView.Validate },
-        ["textures"] = new(["--id", "--element", "--family"], false, TexturesView.ReadAsync) { Validate = TexturesView.Validate },
-        ["animations"] = new(["--id"], false, AnimationsView.ReadAsync) { Validate = AnimationsView.Validate },
-        ["snapshots"] = new([], false, null),
-        ["tree"] = new(["--id", "--family", "--element", "--type", "--filter", "--depth"], false, null) { Validate = SnapshotViews.ValidateTree },
-        ["tree-resources"] = new(["--id"], false, null),
+        ["composition"] = new(["--id", "--family"], false, CompositionView.ReadAsync)
+        {
+            IsRecorded = capture => HasAny(capture, PerfProviders.DirectComposition, PerfProviders.XamlProfiler, PerfProviders.XamlProfilerEarlier),
+            Validate = CompositionView.Validate,
+        },
+        ["textures"] = new(["--id", "--element", "--family"], false, TexturesView.ReadAsync)
+        {
+            IsRecorded = capture => HasAny(capture, PerfProviders.XamlProfiler, PerfProviders.XamlProfilerEarlier),
+            Validate = TexturesView.Validate,
+        },
+        ["animations"] = new(["--id"], false, AnimationsView.ReadAsync)
+        {
+            IsRecorded = capture => HasAny(capture, PerfProviders.XamlProfiler, PerfProviders.XamlProfilerEarlier),
+            Validate = AnimationsView.Validate,
+        },
+        ["snapshots"] = new([], false, null) { IsRecorded = HasSnapshots },
+        ["tree"] = new(["--id", "--family", "--element", "--type", "--filter", "--depth"], false, null)
+        {
+            IsRecorded = HasSnapshots,
+            Validate = SnapshotViews.ValidateTree,
+        },
+        ["tree-resources"] = new(["--id"], false, null) { IsRecorded = HasSnapshots },
     };
 
     public static IEnumerable<string> ViewNames => Views.Keys;
 
     public static bool Has(string view) => Views.ContainsKey(view);
+
+    /// <summary>The views that have something to show for a recording.</summary>
+    public static IEnumerable<string> ViewsOf(PerfCaptureDocument capture) =>
+        Views.Where(view => view.Value.IsRecorded?.Invoke(capture) ?? true).Select(view => view.Key);
+
+    private static bool HasFunctions(PerfCaptureDocument capture) => capture.Stacks == PerfStackModes.All;
+
+    private static bool HasSnapshots(PerfCaptureDocument capture) => capture.Snapshots is { Count: > 0 };
+
+    private static bool HasAny(PerfCaptureDocument capture, params Guid[] sources) =>
+        capture.Providers.Any(provider => sources.Contains(provider.Id));
 
     /// <param name="sortGiven">Whether the user gave <c>--sort</c>, which has a default value.</param>
     public static void Validate(PerfQueryOptions options, bool sortGiven)
@@ -147,7 +189,13 @@ internal sealed class ProfilerQuery(ProfilerSessions sessions, SnapshotViews sna
         _ = SelectedRange(capture, options, new(double.MinValue, double.MaxValue));
         await using var session = await sessions.OpenAsync(capture, view.NeedsFrameIds, json, token);
         await ProfilerSymbols.AddAsync(session, options, json, token);
-        return Page(await read(session, options, token), options, session.Capture.Id, session.Whole, session.Coverage, session.StillRecording);
+        var findings = await read(session, options, token);
+        if (session.HasOlderEvents && findings is { Range: null, Unavailable: null })
+        {
+            findings.Limitations = [.. findings.Limitations,
+                "The recorder replaced many events from before 0 ms. What is left of them is included here."];
+        }
+        return Page(findings, options, session.Capture.Id, session.Whole, session.Coverage, session.StillRecording);
     }
 
     /// <summary>One page of what a view found, no longer than the options allow.</summary>

@@ -49,7 +49,7 @@ internal static class RawEventsView
         {
             query.AddRange(["--thread", thread.ToString(CultureInfo.InvariantCulture)]);
         }
-        if (options.FromMs is not null || options.FromMarker is not null)
+        if (options.FromMs is not null || options.FromMarker is not null || (session.HasOlderEvents && options.Id is null))
         {
             query.AddRange(["--from-ms", Exact(session.ToSession(range.FromMs))]);
         }

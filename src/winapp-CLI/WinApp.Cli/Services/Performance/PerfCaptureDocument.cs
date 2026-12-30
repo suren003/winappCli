@@ -25,6 +25,25 @@ internal sealed record PerfProcessIdentity(int Pid, DateTime CreationUtc)
     }
 }
 
+/// <summary>Where a recording that winapp didn't make itself comes from.</summary>
+/// <param name="File">The name of the imported file, without its folder.</param>
+/// <param name="Process">The name of the app's .exe file, or null when the file doesn't have it.</param>
+/// <param name="Tool">The program that recorded it, or null when the file doesn't say.</param>
+/// <param name="Session">
+/// Whether the file was a session of WinUI Profiler. The capture's <c>profiler</c> folder is then the only copy of it, so
+/// winapp never deletes it or makes it again.
+/// </param>
+/// <param name="TargetStartKnown">
+/// False when the file doesn't say when the app started. The target's creation time is then only the latest it can be.
+/// </param>
+/// <param name="DllLoads">Whether the file says which DLLs were loaded during the recording.</param>
+/// <param name="CpuFromMs">
+/// From when on all CPU samples and thread waits are there, if that is later than the app's events. Null when they are there
+/// from the start, or not at all.
+/// </param>
+internal sealed record PerfImport(string File, string? Process, string? Tool, bool Session, bool TargetStartKnown, bool DllLoads,
+    double? CpuFromMs = null);
+
 internal sealed record PerfMarker(string Name, [property: JsonNumberHandling(JsonNumberHandling.WriteAsString |
     JsonNumberHandling.AllowReadingFromString)] long Qpc);
 
@@ -61,6 +80,8 @@ internal sealed class PerfCaptureDocument
     public string? StopReason { get; set; }
     public string StartupCoverage { get; set; } = "attached; startup not recorded";
     public string Mode { get; set; } = PerfProfileModes.Attach;
+    /// <summary>Set when <c>winapp perf import</c> made the capture from another tool's recording.</summary>
+    public PerfImport? Imported { get; set; }
     public bool DebuggerAttached { get; set; }
     public int DurationSec { get; set; } = 30;
     public int MaxSizeMiB { get; set; } = 512;
@@ -137,7 +158,9 @@ internal sealed class PerfCaptureDocument
             capture.WindowEvidenceRecorded = document.RootElement.TryGetProperty("windowEvidence", out _);
         }
         if (capture.SchemaVersion != 1 || !Guid.TryParseExact(capture.Id, "N", out _) ||
-            capture.DurationSec is < 1 or > 300 || capture.MaxSizeMiB is < 1 or > 1024 ||
+            capture.DurationSec < 1 || capture.MaxSizeMiB < 1 ||
+            // Another tool's recording can be longer and larger than the ones winapp makes.
+            capture.Imported is null && (capture.DurationSec > 300 || capture.MaxSizeMiB > 1024) ||
             capture.Frequency <= 0 || capture.Markers.Count > 256 || capture.TraceFiles.Length > 32 ||
             !capture.WindowEvidence.IsValid())
         {
@@ -210,6 +233,8 @@ internal static class PerfProfileModes
     public const string Attach = "attach";
     /// <summary>Starts an elevated session before launch so startup is recorded.</summary>
     public const string Elevated = "elevated";
+    /// <summary>Another tool made the recording.</summary>
+    public const string Imported = "imported";
 }
 
 internal sealed record PerfControlRequest(string Credential, string Operation,

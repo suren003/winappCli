@@ -34,8 +34,16 @@ internal static class ProfilerIntervals
     }
 
     /// <summary>The regions, what happened in them, and interesting operations outside them, in the order they started.</summary>
-    public static Task<List<InterestingRow>> InterestingAsync(ProfilerSession session, CancellationToken token) =>
-        session.AskAsync("interesting", [], ProfilerAnswersContext.Default.ListInterestingRow, "interesting", token);
+    public static async Task<List<InterestingRow>> InterestingAsync(ProfilerSession session, CancellationToken token)
+    {
+        var rows = await session.AskAsync("interesting", [], ProfilerAnswersContext.Default.ListInterestingRow, "interesting", token);
+        if (session.HasOlderEvents)
+        {
+            // As for the frames.
+            rows.RemoveAll(row => session.ToCapture(row.StartMilliseconds) < 0);
+        }
+        return rows;
+    }
 
     public static async Task<ProfilerInterval> FindAsync(ProfilerSession session, string id, CancellationToken token)
     {

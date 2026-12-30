@@ -536,18 +536,63 @@ where it stays is described in the
 To use a profiler you built yourself, set `WINAPP_PROFILER_DIR` to the folder with
 `WinUIProfiler.Cli.exe`. winapp then never asks or builds.
 
+## Import a recording from another tool
+
+```powershell
+# wpr needs a terminal that runs as administrator. Start your app after this command.
+wpr -start XAMLActivity -filemode
+# Wait until the first window is usable.
+wpr -stop .\startup.etl
+
+winapp perf import .\startup.etl
+winapp perf import .\startup.etl --app MyApp --output .\traces\startup
+winapp perf analyze .\traces\startup --view launch
+```
+
+`wpr` is the Windows Performance Recorder, a part of Windows that records all programs. The first
+`import` lists those that use WinUI and writes nothing:
+
+```text
+App                                PID  WinUI events  Launch    WinUI
+  MyApp.exe                      50784       151,981  recorded  3.2.3.2609
+  explorer.exe                   15028        31,425            2.9.2603.18001
+```
+
+The second makes a recording of one of them that `perf analyze` can use. "recorded" means that the
+app started while `wpr` was running, so `launch` works on it.
+
+- Traces from PerfView and other tools work too, if they have the events of
+  `Microsoft-Windows-XAML`. If a trace has no app names, use the PID with `--app`.
+- Keep it short. In a trace over 1 GB, only the views on this page work. `wpr` can reach that
+  within half a minute when it also records the CPU (`-start CPU`).
+- winapp measures window response times and process counters itself, so an imported recording
+  doesn't have them.
+- winapp leaves your file as it is and puts a full copy into the recording, `trace.etl`. It has the
+  names and command lines of all programs that ran, not only of your app.
+
+A session file that WinUI Profiler saved has only one app, so it needs no `--app`:
+
+```powershell
+winapp perf import .\session.sqlite --output .\traces\scroll
+```
+
+winapp reads it with WinUI Profiler. It also copies the trace that the session was made from, if
+that is still in its place. Without the trace, only the views on this page work.
+
 ## Share a recording
 
 The first command on this page that reads `trace.etl` keeps the result in the recording's `profiler`
 folder. That takes a few seconds; later ones use the folder. winapp creates it again when you
-delete it. `snapshots` and `tree` don't need it.
+delete it. Only an imported session file can't be created again, so keep that folder. `snapshots` and
+`tree` don't need it.
 
 To let someone else look at a recording, send `capture.json` and the folders `profiler` and
 `snapshots` without `trace.etl`. The views on this page and `perf compare` work on the copy, `waits`
 only for what you already asked about. Look through it first: like `trace.etl`,
 the `profiler` folder contains texts from your app, such as labels, item names, and text typed into
-text boxes, and the names of the folders your app and its DLLs were in. The answers of `waits` also
-name other programs the app waited for. Snapshots contain the labels and item names, too.
+text boxes, and the names of the folders your app and its DLLs were in. Of the other programs in the
+trace it has only the one that started your app, but the answers of `waits` also name those the app
+waited for. Snapshots contain the labels and item names, too.
 
 ## Troubleshooting
 

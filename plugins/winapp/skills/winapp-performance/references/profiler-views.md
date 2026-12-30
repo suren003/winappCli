@@ -175,3 +175,19 @@ winapp perf compare .\before.json .\after.json --json
 
 A step in `launch.notReached`, an empty list with a reason in `limitations`, or `coverage.complete: false`
 is missing evidence, not zero.
+
+## Recording from another tool
+
+```powershell
+winapp perf import .\startup.etl --json
+winapp perf import .\startup.etl --app 4242 --output .\traces\startup --json
+```
+
+Use this when the user already has a trace (`.etl`) from Windows Performance Recorder or PerfView, or a
+session (`.sqlite`) from WinUI Profiler. The first command lists the apps in it. Import the one the user
+means by its `pid`; `framework: "winui3"` tells it from parts of Windows. A session needs no `--app`.
+
+Query only the views in the result's `views`. For a trace over 1 GB, or a session without its trace, these
+are the ones on this page. `coverage.notRecorded` names what the other tool didn't record. The copy
+`trace.etl` has the names and command lines of every program that ran, so never send it anywhere without
+the user's consent.

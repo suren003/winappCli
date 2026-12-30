@@ -171,6 +171,11 @@ internal sealed class FakeProfiler : IProcessRunner
         { "availability": "Unavailable", "note": "The session has no CPU samples.", "samples": null, "onCpuMilliseconds": null, "notObservedRunningMilliseconds": null, "exclusive": [], "inclusive": [] }
         """;
 
+    /// <summary>What the profiler says when it has CPU samples, but none of this time.</summary>
+    public const string IdleCpu = """
+        { "availability": "Available", "note": null, "sampleIntervalMilliseconds": 1, "samples": 0, "onCpuMilliseconds": 0, "notObservedRunningMilliseconds": 20, "exclusive": [], "inclusive": [] }
+        """;
+
     private const string FrameCpu = """
         { "availability": "Available", "note": "Function times come from samples.", "sampleIntervalMilliseconds": 1, "samples": 18, "onCpuMilliseconds": 18, "notObservedRunningMilliseconds": 2,
           "exclusive": [

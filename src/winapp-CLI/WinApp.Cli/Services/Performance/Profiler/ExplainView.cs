@@ -92,13 +92,15 @@ internal static class ExplainView
         var from = session.ToCapture(answer.StartMilliseconds);
         var to = session.ToCapture(answer.EndMilliseconds);
         var elapsed = answer.ElapsedMilliseconds;
+        // WinUI Profiler takes a time without samples as one in which the thread didn't run.
+        var missing = CpuView.WhyMissing(session.Capture, from);
         var steps = answer.Phases.Select(phase => new StepTimeRow(phase.Kind == "Wait" ? "wait" : "step", phase.Name ?? "unknown",
             phase.Provider, phase.ExclusiveMilliseconds, Percent(phase.ExclusiveMilliseconds), phase.InclusiveMilliseconds,
-            phase.SampledCpuMilliseconds, phase.Occurrences, phase.Unpaired > 0 ? phase.Unpaired : null)).ToList();
+            CpuMs(phase), phase.Occurrences, phase.Unpaired > 0 ? phase.Unpaired : null)).ToList();
         if (answer.Unphased is { Milliseconds: > 0 } outside)
         {
             steps.Add(new("outside", "Outside these steps", null, outside.Milliseconds, Percent(outside.Milliseconds), outside.Milliseconds,
-                outside.SampledCpuMilliseconds, 1, null));
+                CpuMs(outside), 1, null));
         }
         var isFirst = interval.IsFrame && LaunchView.IsRecorded(session.Capture) && ProfilerFrames.First(await ProfilerFrames.ReadAsync(session, token))?.Id == row.Id;
 
@@ -111,12 +113,17 @@ internal static class ExplainView
         IntervalCpu? running = null;
         List<FunctionTime>? own = null;
         List<FunctionTime>? hottest = null;
-        if (answer.Cpu is { Availability: not "Unavailable" } cpu)
+        if (missing is not null)
+        {
+            limitations.Add(missing);
+        }
+        else if (answer.Cpu is { Availability: not "Unavailable" } cpu)
         {
             running = new(cpu.OnCpuMilliseconds, cpu.NotObservedRunningMilliseconds, cpu.Samples ?? 0, cpu.SampleIntervalMilliseconds);
             own = [.. app.Own(cpu.Inclusive).Take(options.Limit).Select(Time)];
             hottest = [.. cpu.Exclusive.Take(options.Limit).Select(Time)];
-            limitations.Add(CpuView.SamplesNote(cpu.SampleIntervalMilliseconds) + " The app's functions overlap when they call each other.");
+            limitations.Add(CpuView.SamplesNote(session.Capture, cpu.SampleIntervalMilliseconds) +
+                (session.Capture.Stacks is null ? "" : " The app's functions overlap when they call each other."));
             if (cpu.Availability == "Partial")
             {
                 limitations.Add("Some samples are missing from the recording, so these times can be too low. --view cpu says why.");
@@ -142,6 +149,8 @@ internal static class ExplainView
         };
 
         double? Percent(double? ms) => elapsed > 0 ? ms * 100 / elapsed : null;
+
+        double? CpuMs(AttributedPhase phase) => missing is null ? phase.SampledCpuMilliseconds : null;
 
         FunctionTime Time(SampledFunction function) => new(function.Function, function.Module, function.Ms, Percent(function.Ms));
     }
