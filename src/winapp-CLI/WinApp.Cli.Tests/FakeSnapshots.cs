@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using WinApp.Cli.Services;
 
 namespace WinApp.Cli.Tests;
@@ -80,6 +81,74 @@ internal static class FakeSnapshots
             { "metric": "TotalDestroyed", "resourceIndex": 17, "isBytes": false, "before": null, "after": 7, "resourceName": "WinUI.DCompSurfaceWrapper", "isTracked": true, "delta": null },
             { "metric": "LiveCount", "resourceIndex": 17, "isBytes": false, "before": null, "after": 2, "resourceName": "WinUI.DCompSurfaceWrapper", "isTracked": true, "delta": null } ],
           "beforeNote": null, "afterNote": null } }
+        """;
+
+    /// <summary>
+    /// The elements of two snapshots. In between, a text changed, the list lost its first text and got a new item, its last item
+    /// went to the front, and a border moved from the button to the list.
+    /// </summary>
+    /// <param name="resources">The counts of both snapshots; null for a WinUI version that has none.</param>
+    public static string Diff(string? resources = null) => Diff(
+        """
+        Grid#1 (
+          Button#2 RunScroll ( TextBlock#3 'Run' Border#4 )
+          ListView#5 Quotes ( TextBlock#6 'Old quote' ListViewItem#7 ListViewItem#8 ( TextBlock#9 'A quote' ) ) )
+        """,
+        """
+        Grid#1 (
+          Button#2 RunScroll ( TextBlock#3 'Run again' )
+          ListView#5 Quotes ( ListViewItem#8 ( TextBlock#9 'A quote' ) ListViewItem#7 ListViewItem#10 New ( TextBlock#11 'New quote' ) Border#4 ) )
+        """, resources);
+
+    /// <summary>Two trees of elements, each written as its type, the number of its object, its name, its text and what is inside it.</summary>
+    public static string Diff(string before, string after, string? resources = null)
+    {
+        // The profiler takes two elements with the same object and type for the same one.
+        var (old, current) = (Elements(before), Elements(after));
+        var nodes = old.Keys.Union(current.Keys)
+            .Select(key => $$"""{ "before": {{old.GetValueOrDefault(key, "null")}}, "after": {{current.GetValueOrDefault(key, "null")}} }""");
+        return $$"""
+            { "schemaVersion": 1, "command": "snapshot diff", "tree": "xaml", "before": {{Header}}, "after": {{Header}}, "nodes": [ {{string.Join(',', nodes)}} ],
+              "correlatedTree": "composition", "correlatedNodes": [], "resources": {{resources ?? """{ "beforeStatus": "unavailable", "afterStatus": "unavailable", "rows": [] }"""}} }
+            """;
+    }
+
+    private static Dictionary<string, string> Elements(string tree)
+    {
+        Dictionary<string, string> elements = [];
+        var inside = new Stack<(string Id, int Count)>([("null", 0)]);
+        foreach (Match token in Regex.Matches(tree, @"(?<key>(?<type>\w+)#\d+)( (?<name>\w+\b)(?!#))?( '(?<text>.*?)')?|[()]"))
+        {
+            if (token.Value == "(")
+            {
+                inside.Push(($"{elements.Count}", 0));
+            }
+            else if (token.Value == ")")
+            {
+                inside.Pop();
+            }
+            else
+            {
+                var (parent, index) = inside.Pop();
+                inside.Push((parent, index + 1));
+                elements.Add(token.Groups["key"].Value, $$"""
+                    { "id": {{elements.Count + 1}}, "rootId": 1, "parentId": {{parent}}, "childIndex": {{index}}, "type": "Microsoft.UI.Xaml.Controls.{{token.Groups["type"]}}",
+                      "name": "{{token.Groups["name"]}}", "properties": { "opacity": 1, "text": "{{token.Groups["text"]}}", "height": { "error": "non-finite native value" } } }
+                    """);
+            }
+        }
+        return elements;
+    }
+
+    /// <summary>WinUI made 20 brushes and freed some of its memory between the snapshots.</summary>
+    public const string ChangedCounts = """
+        { "beforeStatus": "available", "afterStatus": "available", "rows": [
+            { "metric": "OutstandingAllocSize", "resourceIndex": null, "isBytes": true, "before": 1048576, "after": 1000000, "resourceName": null, "isTracked": true, "delta": -48576 },
+            { "metric": "AllocCount", "resourceIndex": null, "isBytes": false, "before": 50, "after": 50, "resourceName": null, "isTracked": true, "delta": 0 },
+            { "metric": "TotalCreated", "resourceIndex": 3, "isBytes": false, "before": 100, "after": 120, "resourceName": "WinUI.D2DBrush", "isTracked": true, "delta": 20 },
+            { "metric": "TotalDestroyed", "resourceIndex": 3, "isBytes": false, "before": 0, "after": 0, "resourceName": "WinUI.D2DBrush", "isTracked": false, "delta": 0 },
+            { "metric": "LiveCount", "resourceIndex": 3, "isBytes": false, "before": 0, "after": 0, "resourceName": "WinUI.D2DBrush", "isTracked": false, "delta": 0 },
+            { "metric": "TotalCreated", "resourceIndex": 17, "isBytes": false, "before": 9, "after": 9, "resourceName": "WinUI.DCompSurfaceWrapper", "isTracked": true, "delta": 0 } ] }
         """;
 
     private static string Tree(string family, params string[] nodes) => $$"""

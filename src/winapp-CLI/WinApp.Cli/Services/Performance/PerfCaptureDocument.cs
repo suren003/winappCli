@@ -65,6 +65,8 @@ internal sealed class PerfCaptureDocument
     public DateTime? ReadyUtc { get; set; }
     public DateTime? StoppedUtc { get; set; }
     public PerfProcessIdentity? Target { get; set; }
+    /// <summary>The name of the app's process, without .exe. Null in recordings of older winapp versions.</summary>
+    public string? ProcessName { get; set; }
     public PerfProcessIdentity? Worker { get; set; }
     /// <summary>The winapp process that started the app. Null when the app was already running.</summary>
     public PerfProcessIdentity? Launcher { get; set; }

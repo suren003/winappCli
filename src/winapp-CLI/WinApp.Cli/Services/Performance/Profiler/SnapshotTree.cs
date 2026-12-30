@@ -62,7 +62,8 @@ internal sealed class SnapshotTree
     {
         List<SnapshotNodeReference> parents = [.. Parents(item).Select(parent => Reference(parent.Node)).Reverse()];
         return new(Id(item.Node.Id), Kind, item.Node.Type, NullIfEmpty(item.Node.Name),
-            _visuals ? item.Node.VisualAddress : item.Node.ObjectAddress, parents, matches, Readable(item.Node.Properties), history);
+            _visuals ? item.Node.VisualAddress : item.Node.ObjectAddress, parents, matches,
+            (item.Node.Properties ?? []).ToDictionary(property => property.Key, property => Readable(property.Key, property.Value)), history);
     }
 
     public List<SnapshotNodeReference> References(IEnumerable<ulong> ids) =>
@@ -73,18 +74,12 @@ internal sealed class SnapshotTree
     internal static SnapshotNodeReference Reference(SnapshotNode node) => new(Id(node.Id), node.Type, NullIfEmpty(node.Name));
 
     /// <summary>An element without a fixed size has no number for its width and height. In XAML that is called Auto.</summary>
-    internal static Dictionary<string, JsonElement> Readable(Dictionary<string, JsonElement>? properties)
-    {
-        var readable = new Dictionary<string, JsonElement>(properties ?? []);
-        foreach (var name in new[] { "width", "height" })
-        {
-            if (readable.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.Object && value.TryGetProperty("error", out _))
-            {
-                readable[name] = JsonSerializer.SerializeToElement("Auto", ProfilerResultContext.Default.String);
-            }
-        }
-        return readable;
-    }
+    internal static JsonElement Readable(string property, JsonElement value) =>
+        property is "width" or "height" && value.ValueKind == JsonValueKind.Object && value.TryGetProperty("error", out _) ? Text("Auto") : value;
+
+    internal static JsonElement Text(string text) => JsonSerializer.SerializeToElement(text, ProfilerResultContext.Default.String);
+
+    internal static string Shorten(string text) => text.Length > TextLength ? text[..(TextLength - 3)] + "..." : text;
 
     /// <summary>The nodes around a node, from the inside out.</summary>
     private IEnumerable<SnapshotTreeItem> Parents(SnapshotTreeItem item)
@@ -101,7 +96,7 @@ internal sealed class SnapshotTree
         var text = Text(node, "text");
         var hidden = Text(node, "visibility") == "Collapsed" || Property(node, "isVisible") is { ValueKind: JsonValueKind.False };
         return new TreeNodeRow(Id(node.Id), Kind, item.Depth, node.ParentId is { } parent ? Id(parent) : null, node.Type,
-            NullIfEmpty(node.Name), text is { Length: > TextLength } ? text[..(TextLength - 3)] + "..." : NullIfEmpty(text), hidden ? true : null,
+            NullIfEmpty(node.Name), string.IsNullOrEmpty(text) ? null : Shorten(text), hidden ? true : null,
             _visuals ? Size(node, 0) : Number(Property(node, "actualWidth")),
             _visuals ? Size(node, 1) : Number(Property(node, "actualHeight")), item.ChildIds.Length);
     }

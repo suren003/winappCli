@@ -20,9 +20,13 @@ internal sealed record ProfilerInterval(IntervalRow Row, bool IsFrame, long Numb
 /// </summary>
 internal static class ProfilerIntervals
 {
+    /// <param name="kinds">The first letters that are allowed: c and f for frames, r for regions.</param>
+    public static bool IsId(string id, string kinds) => id.Length > 1 && kinds.Contains(id[0]) &&
+        long.TryParse(id[1..], NumberStyles.None, CultureInfo.InvariantCulture, out _);
+
     public static void ValidateId(string id, string kinds)
     {
-        if (id.Length < 2 || !kinds.Contains(id[0]) || !long.TryParse(id[1..], NumberStyles.None, CultureInfo.InvariantCulture, out _))
+        if (!IsId(id, kinds))
         {
             var what = kinds == "r" ? "a region, such as r262" : "a frame, such as c11, or a region, such as r262";
             throw new ArgumentException($"--id must name {what}. List them with --view {(kinds == "r" ? "regions" : "explain")}.");

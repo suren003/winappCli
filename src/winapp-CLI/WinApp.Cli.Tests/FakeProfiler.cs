@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation and Contributors. All rights reserved.
 // Licensed under the MIT License.
 
+using System.Globalization;
 using WinApp.Cli.Services;
 using WinApp.Cli.Services.Performance;
 using WinApp.Cli.Services.Performance.Profiler;
@@ -22,7 +23,7 @@ internal sealed class FakeProfiler : IProcessRunner
     public Dictionary<string, Func<string[], ProcessRunResult>> Answers { get; } = new()
     {
         ["record"] = _ => Json(Record()),
-        ["launch"] = _ => Json(Launch),
+        ["launch"] = _ => Json(Launch()),
         ["frames"] = _ => Json(Frames),
         ["interesting"] = _ => Json(Interesting),
         ["attribution"] = _ => Json(Attribution(NoCpu)),
@@ -122,14 +123,15 @@ internal sealed class FakeProfiler : IProcessRunner
           "HardFaultsRecorded": true } }
         """;
 
-    private const string Launch = """
+    /// <param name="layoutMs">When the app reached "First layout done".</param>
+    public static string Launch(double layoutMs = 1430.26) => string.Create(CultureInfo.InvariantCulture, $$"""
         { "Origin": "ProcessCreated", "OriginLabel": null, "Notes": "None",
           "Milestones": [
             { "Label": "Process created", "Definition": { "BuiltIn": "ProcessCreated", "From": "App" }, "Milliseconds": 0, "SincePreviousMilliseconds": null, "Count": 1, "ThreadId": null },
             { "Label": "XAML init", "Definition": { "BuiltIn": null, "From": "App" }, "Milliseconds": 4, "SincePreviousMilliseconds": 4, "Count": 1, "ThreadId": 7 },
-            { "Label": "First layout done", "Definition": { "BuiltIn": null, "From": "App" }, "Milliseconds": 1430.26, "SincePreviousMilliseconds": 1426.26, "Count": 1, "ThreadId": 7 } ],
+            { "Label": "First layout done", "Definition": { "BuiltIn": null, "From": "App" }, "Milliseconds": {{layoutMs}}, "SincePreviousMilliseconds": {{layoutMs - 4}}, "Count": 1, "ThreadId": 7 } ],
           "NotReached": [ { "Label": "User click", "From": "Launcher" }, { "Label": "UI responsive", "From": "App" } ] }
-        """;
+        """);
 
     private const string Frames = """
         [ { "FrameId": 1, "ThreadId": 7, "FrameNumber": 1, "Drawn": true, "StartMilliseconds": 10, "EndMilliseconds": 30, "Events": 800, "Slow": true, "TickMilliseconds": 20 },
@@ -243,6 +245,28 @@ internal sealed class FakeProfiler : IProcessRunner
               "scheduling": { "waitingMilliseconds": 10.6 } } ],
           "unphased": { "milliseconds": 3, "scheduling": { "waitingMilliseconds": 1.4 } }, "runtimeWaitMilliseconds": 0, "notes": [], "captureWarnings": [] }
         """;
+
+    /// <param name="measureMs">How long MeasureOverride took. The whole frame takes 8 ms more.</param>
+    public static string Attribution(double measureMs = 12) => string.Create(CultureInfo.InvariantCulture, $$"""
+        { "path": "session.sqlite", "scope": "Tick", "id": 1, "threadId": 7, "trigger": null, "startMilliseconds": 10, "endMilliseconds": {{measureMs + 18}}, "elapsedMilliseconds": {{measureMs + 8}},
+          "cpu": { "availability": "Unavailable", "note": "The trace has no CPU samples.", "samples": null, "onCpuMilliseconds": null, "notObservedRunningMilliseconds": null, "exclusive": [], "inclusive": [] },
+          "phases": [
+            { "provider": "Microsoft-Windows-XAML", "name": "RenderWalk", "kind": "Work", "occurrences": 1, "clipped": 0, "unpaired": 0, "inclusiveMilliseconds": 5, "exclusiveMilliseconds": 5 },
+            { "provider": "Microsoft-Windows-XAML-Diagnostics", "name": "MeasureOverride", "kind": "Work", "occurrences": 314, "clipped": 0, "unpaired": 2, "inclusiveMilliseconds": {{measureMs + 2}}, "exclusiveMilliseconds": {{measureMs}} } ],
+          "unphased": { "milliseconds": 3 }, "runtimeWaitMilliseconds": 0, "notes": [], "captureWarnings": [] }
+        """);
+
+    /// <summary>What <c>compare-runs</c> says about the frames or regions of each side: how many there are, and how long they took.</summary>
+    public static string CompareRuns((int Count, double Min, double Median, double P95, double Max) before,
+        (int Count, double Min, double Median, double P95, double Max) after)
+    {
+        return $$"""{ "scope": "Tick", "warnings": [], "before": {{Side(before)}}, "after": {{Side(after)}} }""";
+
+        static string Side((int Count, double Min, double Median, double P95, double Max) ms) => string.Create(CultureInfo.InvariantCulture, $$"""
+            { "elapsedRunMedians": { "count": {{ms.Count}}, "minimum": {{ms.Min}}, "median": {{ms.Median}}, "p95": {{ms.P95}}, "maximum": {{ms.Max}} },
+              "eventCountRunMedians": { "count": {{ms.Count}}, "minimum": 800, "median": 800, "p95": 800, "maximum": 800 } }
+            """);
+    }
 
     private const string Objects = """
         [ { "ObjectId": 17, "Kind": "Element", "Address": 2398779274240, "Type": "Microsoft.UI.Xaml.Controls.Button", "Name": "RunScroll", "Events": 9, "FirstMilliseconds": 12, "LastMilliseconds": 25 },

@@ -12,7 +12,7 @@ import childProcess = require('child_process');
 import {
   ask,
   run, devtoolsSetProperty, uiInvoke, uiSearch, uiGetProperty, uiGetValue, uiWaitFor,
-  perfStart, perfStatus, perfMark, perfSnapshot, perfStop, perfAnalyze,
+  perfStart, perfStatus, perfMark, perfSnapshot, perfStop, perfAnalyze, perfCompare,
   devtoolsCommentsList, devtoolsCommentsGet, devtoolsCommentsUpdate,
   configList, configGet, configSet, configUnset, type ConfigSetOptions,
   type DevtoolsCommentsListOptions, type DevtoolsCommentsGetOptions,
@@ -235,6 +235,20 @@ test('a series of snapshots that ended early returns the saved ones and preserve
   assert.deepEqual(state.calls[0].slice(0, 2), ['perf', 'snapshot']);
   assert.equal(state.calls[0][state.calls[0].indexOf('--') + 1], 'capture');
   assert.equal(state.calls[0][state.calls[0].indexOf('--every') + 1], '2');
+});
+
+test('a comparison passes every recording and returns partial results with the nonzero exit code', async () => {
+  const evidence = '{"rows":[],"coverage":{"complete":false}}';
+  const failure = '{"code":"partial_data","partialOutput":true}';
+  const state = captureSpawnArgs(1, evidence, failure);
+  const result = await perfCompare({ before: ['before-1', 'before-2'], after: 'after-1', beforeId: ['c11', 'c12'], afterId: 'c9', json: true });
+  assert.deepEqual(result, { exitCode: 1, stdout: evidence, stderr: failure });
+  const args = state.calls[0].join(' ');
+  assert.match(args, /^perf compare /);
+  assert.match(args, /--before before-1 --before before-2/);
+  assert.match(args, /--after after-1/);
+  assert.match(args, /--before-id c11 --before-id c12/);
+  assert.match(args, /--after-id c9/);
 });
 
 test('a snapshot that was not saved still rejects', async () => {

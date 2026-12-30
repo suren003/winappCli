@@ -1,8 +1,9 @@
 # Explain a slow launch or frame
 
-These `perf analyze` views use WinUI Profiler. They answer what the other views can't: which launch
-step was slow, where all the time of one frame went, which functions used the CPU, what the UI thread
-waited for, and which elements the app had.
+These `perf analyze` views, `perf snapshot`, and `perf compare` use WinUI Profiler. They answer what
+the other views can't: which launch step was slow, where all the time of one frame went, which
+functions used the CPU, what the UI thread waited for, which elements the app had, and what a change
+made slower or faster.
 
 ## Before the first query
 
@@ -116,6 +117,28 @@ winapp perf analyze .\tree.json --view tree --json
 - The UI thread waits about 50 ms per 1,000 elements. Take snapshots outside of the marked range.
 - `--every <seconds> --count <number>` takes several. If the app closes earlier, the exit code is 1,
   the error code `partial_data`, and `snapshots[]` has those that were saved.
+
+## Compare before and after a change
+
+```powershell
+winapp perf compare --before .\b1 .\b2 .\b3 --after .\a1 .\a2 .\a3 --json
+winapp perf compare .\traces\before .\traces\after --before-id c3273 --after-id c2981 --json
+winapp perf compare .\before.json .\after.json --json
+```
+
+- Without IDs it compares the launch and the first frame, so record with
+  `run --profile-mode elevated`. For anything else, give one frame or region per recording, in the
+  order of the folders. Find the ones of the same action with `explain`; winapp can't tell.
+- `launch.total` and `interval` have the median of each side and `changeMs`, negative when the app
+  got faster. `rows` lists where the time of the frame changed, biggest change first.
+- Launch times differ from run to run. Record each side three times, the same way. With one each, or
+  when the ranges from `minMs` to `maxMs` overlap, don't report a gain as proven.
+- Report the `warnings`: other options, WinUI versions, or apps on the two sides.
+- The exit code is 0 also when the app got slower. It is 1 when a recording is incomplete.
+- Two snapshot files must be from the same run of the app. `changes` has the counts. In `rows`, an
+  added or removed element stands for everything inside it (`inside`). `replaced` means another
+  object at the same place: a control was then created again, for other types it says nothing.
+  `--element <row id> --side before` or `after` shows one element.
 
 ## Elements and events in the recording
 

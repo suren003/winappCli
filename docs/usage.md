@@ -2458,6 +2458,21 @@ winapp perf analyze .\tree.json
 them. See
 [See which elements an app has](guides/winui-profiler-views.md#see-which-elements-an-app-has).
 
+Use `perf compare` to see what a change to your app made slower or faster. It also compares two
+snapshots:
+
+```powershell
+winapp perf compare .\traces\before .\traces\after
+winapp perf compare --before .\traces\before1 .\traces\before2 --after .\traces\after1 .\traces\after2
+winapp perf compare .\traces\scroll1 .\traces\scroll2 --before-id c3273 --after-id c2981
+winapp perf compare .\before.json .\after.json
+```
+
+Without IDs it compares the launch and the first frame, so the recordings must begin with the
+launch. For anything else, name one frame or region for each recording. The exit code is 0 also
+when the app got slower. See
+[Compare before and after a change](guides/winui-profiler-views.md#compare-before-and-after-a-change).
+
 ### ui
 
 Inspect and interact with running Windows app UIs using UI Automation (UIA). Run `winapp ui --help`

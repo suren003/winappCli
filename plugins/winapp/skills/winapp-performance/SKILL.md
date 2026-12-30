@@ -1,6 +1,6 @@
 ---
 name: winapp-performance
-description: Investigate slow WinUI 3 launch, layout, scrolling and virtualization using native ETW captures, launch steps, timed operation trees, element-tree snapshots and managed GC suspension context. Use bounded queries for runtime performance questions, not crash analysis or UI correctness.
+description: Investigate slow WinUI 3 launch, layout, scrolling and virtualization using ETW captures, launch steps, timed operation trees, element-tree snapshots, before/after comparisons and GC suspension context. Use bounded queries for runtime performance questions, not crash analysis or UI correctness.
 ---
 
 ## Workflow
@@ -75,7 +75,8 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
    several requests. See
    [Reactor components](https://github.com/microsoft/WinAppCli/blob/main/docs/guides/winui-performance.md#find-expensive-reactor-components).
 7. For a slow launch, to see where the whole time of one frame went, in which functions,
-   and what the UI thread waited for, or to list the elements the app has, follow
+   and what the UI thread waited for, to list the elements the app has, or to check a fix by
+   comparing recordings from before and after it, follow
    [explain a slow launch or frame](references/profiler-views.md). Those commands need the
    user's permission once.
 8. Report the affected operation, observed response interval or elapsed-work candidate, supporting event IDs, coverage gaps, and one concrete next experiment. A proven cause or working fix is not required to report a supported performance concern. Preserve stdout when partial results accompany a nonzero exit code.

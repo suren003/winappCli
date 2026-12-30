@@ -330,7 +330,7 @@ function generate(schema) {
   L();
   L('/** Result returned by every command wrapper. */');
   L('export interface WinappResult {');
-  L('  /** Process exit code: 0 for complete results, 1 for partial JSON results of perfAnalyze and perfSnapshot. Other nonzero exits throw. */');
+  L('  /** Process exit code: 0 for complete results, 1 for partial JSON results of perfAnalyze, perfCompare, and perfSnapshot. Other nonzero exits throw. */');
   L('  exitCode: number;');
   L('  /** Captured standard output. */');
   L('  stdout: string;');
@@ -472,6 +472,12 @@ function generate(schema) {
     if (cmdPathStr === 'perf snapshot') {
       L(' * With json: true, a series that ended early resolves with exitCode 1 and the snapshots it saved.');
       L(' * Other failures reject.');
+    }
+    if (cmdPathStr === 'perf compare') {
+      L(' * With json: true, a comparison of incomplete recordings resolves with exitCode 1. Other failures reject.');
+      L(' * @example');
+      L(" * await perfCompare({ before: 'before', after: 'after', json: true });");
+      L(" * await perfCompare({ before: ['before-1', 'before-2'], after: ['after-1', 'after-2'], json: true });");
     }
     L(' */');
     L(`export async function ${fnName}(options: ${ifaceName}${defaultArg}): Promise<WinappResult> {`);

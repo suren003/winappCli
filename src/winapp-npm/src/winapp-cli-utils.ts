@@ -198,7 +198,7 @@ export async function callWinappCli(args: string[], options: CallWinappCliOption
 /**
  * Call the native winapp-cli and capture stdout/stderr instead of inheriting stdio.
  * Use this for programmatic access where you need the output.
- * JSON results of perf analyze and perf snapshot marked partial_data resolve with their nonzero exit code.
+ * JSON results of perf analyze, perf compare, and perf snapshot marked partial_data resolve with their nonzero exit code.
  * Other nonzero exits reject with the captured output attached to the error.
  */
 export async function callWinappCliCapture(
@@ -268,7 +268,7 @@ export async function callWinappCliCapture(
 }
 
 function isPartialResult(perfCommand: string, stdout: string, stderr: string): boolean {
-  if (perfCommand !== 'analyze' && perfCommand !== 'snapshot') {
+  if (!['analyze', 'compare', 'snapshot'].includes(perfCommand)) {
     return false;
   }
   try {

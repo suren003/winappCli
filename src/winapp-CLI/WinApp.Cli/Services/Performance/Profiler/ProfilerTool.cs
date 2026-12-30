@@ -32,6 +32,8 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
     private const int NoDotNet = unchecked((int)0x80008083);
     private const int NoDotNetVersion = unchecked((int)0x80008096);
 
+    private bool _ownBuildNoted;
+
     public async Task<ProfilerInstallation> LocateAsync(ProfilerParts parts, bool json, CancellationToken token)
     {
         var permission = settings.Get(UserSettings.PerfProfiler).Value;
@@ -126,7 +128,7 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
         };
     }
 
-    private static ProfilerInstallation UseOwnBuild(string directory, ProfilerParts parts, bool json)
+    private ProfilerInstallation UseOwnBuild(string directory, ProfilerParts parts, bool json)
     {
         var profiler = new ProfilerInstallation(directory, "");
         if (!Path.IsPathFullyQualified(directory) || !File.Exists(profiler.Executable))
@@ -140,8 +142,9 @@ internal sealed class ProfilerTool(ProfilerToolCache cache, UserSettings setting
                 $"The WinUI Profiler in {DirectoryVariable} ('{directory}') has no native parts, so it can't connect to an app. Build it with its scripts\\Build-Cli.ps1.");
         }
         var version = Version(directory);
-        if (!json && !version.EndsWith("+" + ProfilerSourceBuild.Revision, StringComparison.OrdinalIgnoreCase))
+        if (!json && !_ownBuildNoted && !version.EndsWith("+" + ProfilerSourceBuild.Revision, StringComparison.OrdinalIgnoreCase))
         {
+            _ownBuildNoted = true;
             Console.Error.WriteLine($"Using WinUI Profiler {version} from {DirectoryVariable}, not the version this winapp was tested with.");
         }
         // Two builds of one commit can differ while someone works on the profiler.

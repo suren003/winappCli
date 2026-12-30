@@ -16,15 +16,15 @@ internal sealed partial class PerfCommand : Command, IShortDescription
 {
     public string ShortDescription => "Record WinUI timings, GC context, and process counters";
 
-    public PerfCommand(PerfCaptureService service, SnapshotService snapshots, ProfilerQuery profiler, IUiTargetResolver targetResolver,
-        IAppLauncherService launcher, IAnsiConsole console)
+    public PerfCommand(PerfCaptureService service, SnapshotService snapshots, ProfilerQuery profiler, CompareService comparison,
+        IUiTargetResolver targetResolver, IAppLauncherService launcher, IAnsiConsole console)
         : base("perf", "Record a WinUI 3 app's ETW events, app-side composition activity, and process resource counters, then query compact offline performance evidence. Recording a running app needs no elevation; recording an app's launch (--launch), functions (--stacks all) or waits (--waits) does. The recorded trace.etl holds texts from the app, including what is typed into text boxes; elapsed timings are not CPU/GPU measurements or display latency.")
     {
         Options.Add(WinAppRootCommand.JsonOption);
         SetAction(parse =>
         {
             EmitError(parse.GetValue(WinAppRootCommand.JsonOption), "invalid_arguments",
-                "Choose a perf operation: start, status, mark, snapshot, stop, or analyze.");
+                "Choose a perf operation: start, status, mark, snapshot, stop, analyze, or compare.");
             return 1;
         });
         Subcommands.Add(CreateStart(service, targetResolver, launcher, console));
@@ -398,16 +398,21 @@ internal sealed partial class PerfCommand : Command, IShortDescription
             return CoverageExitCode(result.Coverage, json);
         }));
         Subcommands.Add(analyze);
+        Subcommands.Add(CreateCompareCommand(comparison, console));
     }
 
+    private static void WriteNextPage(ParseResult parse, IAnsiConsole console, string directory, int? nextOffset) =>
+        WriteNextPage(parse, console, ["perf", "analyze", directory], nextOffset);
+
     /// <summary>Prints the same command with the offset of the next page.</summary>
-    private static void WriteNextPage(ParseResult parse, IAnsiConsole console, string directory, int? nextOffset)
+    /// <param name="command">Its beginning, up to the options.</param>
+    private static void WriteNextPage(ParseResult parse, IAnsiConsole console, string[] command, int? nextOffset)
     {
         if (nextOffset is not { } offset)
         {
             return;
         }
-        var arguments = new List<string> { "perf", "analyze", directory };
+        List<string> arguments = [.. command];
         foreach (var option in parse.CommandResult.Command.Options.Where(option => option.Name != "--offset"))
         {
             if (parse.GetResult(option) is { Implicit: false } supplied)

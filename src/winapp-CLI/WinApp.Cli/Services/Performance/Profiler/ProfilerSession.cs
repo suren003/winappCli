@@ -196,7 +196,7 @@ internal sealed class ProfilerSessions(ProfilerTool tool, PerfCaptureService cap
         if (!json)
         {
             await Console.Error.WriteLineAsync(capture.Finalized
-                ? "Reading the recording for the first time..."
+                ? $"Reading {capture.Directory} for the first time..."
                 : "Reading what is recorded so far...");
         }
         return ProfilerSession.Parse(await tool.RunAsync(profiler, arguments, json, token), ProfilerAnswersContext.Default.RecordAnswer).Session;

@@ -93,6 +93,8 @@ public class PerfSnapshotViewTests : BaseCommandTests
               s3    copied                          not noted         5        3
             """.Replace("\r\n", "\n"), output);
         Assert.Contains($"Next: winapp perf analyze {_capture.FullName} --view tree --id s2\n", output);
+        var files = Path.Join(_capture.FullName, "snapshots");
+        Assert.Contains($"Compare the last two: winapp perf compare {files}\\snapshot-1.json \"{files}\\after click.json\"\n", output);
         var result = await QueryAsync(new("snapshots"));
         Assert.AreEqual(5, ((SnapshotRow)result.Rows[1]).DurationMs);
         Assert.IsNull(((SnapshotRow)result.Rows[2]).TimeMs);

@@ -241,7 +241,7 @@ npx winapp --help
 
 **App Identity & Debugging:**
 
-- [`perf`](./docs/guides/winui-performance.md) - Record and query WinUI operation trees, layout/scrolling timings, and managed GC suspension context, and [explain slow launches and frames](./docs/guides/winui-profiler-views.md)
+- [`perf`](./docs/guides/winui-performance.md) - Record and query WinUI operation trees, layout/scrolling timings, and managed GC suspension context, and [explain slow launches and frames, or compare recordings](./docs/guides/winui-profiler-views.md)
 - [`run`](./docs/usage.md#run) - Run app as a packaged application for debugging (loose layout registration)
 - [`create-debug-identity`](./docs/usage.md#create-debug-identity) - Add sparse package identity to an existing exe
 - [`embed-identity`](./docs/usage.md#embed-identity) - Connect an exe to its sparse identity package by embedding the `<msix>` element

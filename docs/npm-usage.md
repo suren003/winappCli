@@ -121,11 +121,11 @@ console.log(tree);
 
 Open the target application before inspecting it.
 
-`perfAnalyze` and `perfSnapshot` with `json: true` are the exceptions to
-rejecting on a nonzero exit. When the capture is missing some evidence, or a
-series of snapshots ended early, they resolve with `exitCode: 1` and the usable
-results in `stdout`. For `perfAnalyze`, check `coverage.complete` before
-treating the results as complete:
+`perfAnalyze`, `perfCompare`, and `perfSnapshot` with `json: true` are the
+exceptions to rejecting on a nonzero exit. When a capture is missing some
+evidence, or a series of snapshots ended early, they resolve with `exitCode: 1`
+and the usable results in `stdout`. For `perfAnalyze` and `perfCompare`, check
+`coverage.complete` before treating the results as complete:
 
 ```typescript
 import { perfAnalyze } from '@microsoft/winappcli';
@@ -139,14 +139,29 @@ if (!evidence.coverage.complete) {
 
 For `perfSnapshot`, `snapshots` in the output has the snapshots that were saved.
 
+`perfCompare` also resolves when the app got slower. Read the change from the
+output:
+
+```typescript
+import { perfCompare } from '@microsoft/winappcli';
+
+const result = await perfCompare({
+  before: ['./before1', './before2', './before3'],
+  after: ['./after1', './after2', './after3'],
+  json: true,
+});
+const { launch } = JSON.parse(result.stdout);
+console.log(`${launch.total.changeMs} ms`);
+```
+
 ### Calls are non-interactive
 
 Command wrappers capture output and use piped stdin, so commands cannot ask for
 interactive input. Supply the options and credentials your command needs.
 `init` and `newCommand` support defaults; other commands may fail if a required
-selection is missing. `perfSnapshot` and the `perfAnalyze` views that use WinUI
-Profiler need [your permission](guides/winui-profiler-views.md#allow-winui-profiler)
-first.
+selection is missing. `perfCompare`, `perfSnapshot`, and the `perfAnalyze` views
+that use WinUI Profiler need
+[your permission](guides/winui-profiler-views.md#allow-winui-profiler) first.
 For Azure signing, supply `metadataFile` or all of `subscription`,
 `resourceGroup`, `account`, and `profile`, and authenticate non-interactively
 beforehand. See [Azure signing](usage.md#az-sign).

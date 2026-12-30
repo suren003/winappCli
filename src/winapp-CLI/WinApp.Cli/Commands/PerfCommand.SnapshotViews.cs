@@ -29,11 +29,15 @@ internal sealed partial class PerfCommand
         {
             case "snapshots" when result.Rows.Count > 0:
                 PrintSnapshots(console, result);
-                // The newest one, which is also what --view tree shows without --id. Files without a note have no time.
-                if (result.Rows.OfType<SnapshotRow>().Where(row => row.Error is null).OrderBy(row => row.TimeMs is not null).LastOrDefault()
-                    is { } newest)
+                // The newest one is last, which is also what --view tree shows without --id. Files without a note have no time.
+                var readable = result.Rows.OfType<SnapshotRow>().Where(row => row.Error is null).OrderBy(row => row.TimeMs is not null).ToArray();
+                if (readable is [.., var newest])
                 {
                     WriteNext(console, path, "--view", "tree", "--id", newest.Id!);
+                }
+                if (readable is [.., { TimeMs: not null } earlier, var later])
+                {
+                    WriteCommandLine(console, "Compare the last two", ["perf", "compare", earlier.File, later.File]);
                 }
                 break;
             case "snapshots" when result.Total == 0:
@@ -154,7 +158,7 @@ internal sealed partial class PerfCommand
     private static string PropertyValue(JsonElement value) => value.ValueKind switch
     {
         JsonValueKind.Null => "none",
-        JsonValueKind.String => value.GetString()!,
+        JsonValueKind.String => value.GetString() is { Length: > 0 } text ? text : "\"\"",
         JsonValueKind.Number => value.GetDouble().ToString("0.##", CultureInfo.InvariantCulture),
         JsonValueKind.True => "yes",
         JsonValueKind.False => "no",

@@ -215,6 +215,63 @@ used it. They make the first start after a restart of the computer slower than t
 `--sort disk-reads` lists the DLLs with the most of them first. `--filter` finds DLLs by a part of
 their path.
 
+## Compare before and after a change
+
+Record the launch before and after you change your app, and compare the two recordings:
+
+```powershell
+winapp perf compare .\traces\before .\traces\after
+```
+
+Launch times differ from run to run, also without a change. Record each side at least three times
+to tell a real difference from chance:
+
+```powershell
+winapp perf compare --before .\traces\before1 .\traces\before2 .\traces\before3 `
+    --after .\traces\after1 .\traces\after2 .\traces\after3
+```
+
+```text
+Launch: median 1,155.3 ms before, 940.5 ms after, 214.8 ms faster (-19%)
+First frame: median 646.6 ms before, 422.2 ms after, 224.5 ms faster (-35%)
+
+All recordings of a side, ms           lowest     median    highest        P95
+  Launch before                       1,136.0    1,155.3    1,229.9    1,229.9
+  Launch after                          904.7      940.5      999.1      999.1
+
+Where the first frame's time went     before ms   after ms  change ms       %
+  MeasureOverride                         521.4      231.9     -289.6    -56%
+  LoadTemplateContent                      50.2       75.6      +25.4    +51%
+  ApplyTemplate                            16.4       34.4      +18.0   +110%
+```
+
+Even the slowest launch after the change (999 ms) is faster than the fastest one before it
+(1,136 ms). If the two ranges overlap, make more recordings before you trust the difference. The
+last table lists the biggest changes first: measuring elements takes 290 ms less, and loading
+templates 25 ms more. The answer also compares each launch step.
+
+Record both sides the same way: the same mode, options, build configuration, and window size.
+winapp warns when the recording options, the WinUI versions, or the apps differ.
+
+The exit code is 0 also when the app got slower. A script can read `launch.total.changeMs` from the
+`--json` answer. Exit code 1 means that a recording is incomplete or the command failed.
+
+### Compare another frame or region
+
+A recording of an app that was already running has no launch. For it, or for anything that happens
+after the launch, name the frame or region to compare in each recording. `explain` lists their IDs:
+
+```powershell
+winapp perf analyze .\traces\scroll1 --view explain
+winapp perf analyze .\traces\scroll2 --view explain
+winapp perf compare .\traces\scroll1 .\traces\scroll2 --before-id c3273 --after-id c2981
+```
+
+Choose frames that did the same thing, such as opening the same page. winapp can't tell which ones
+belong together.
+With several recordings on each side, give one ID for each, in the order of the folders:
+`--before-id c3273 c3310 --after-id c2981 c3004`.
+
 ## See which elements an app has
 
 A recording shows what your app did. A snapshot shows what is in its window: every element
@@ -297,6 +354,37 @@ winapp perf analyze .\tree.json
 Snapshots work for WinUI 3 apps that are built for x64 or ARM64 and have an open window. You need
 administrator rights only when the app runs as administrator.
 
+### Compare two snapshots
+
+```powershell
+winapp perf compare .\traces\scroll\snapshots\before.json .\traces\scroll\snapshots\after.json
+```
+
+Both snapshots must be from the same run of the app. This is what opening another page changed:
+
+```text
+Elements: 1,116 before, 1,616 after
+  897 added, 397 removed, 4 with other property values, 78 replaced, 637 unchanged
+
+before  after   Element
+196     196     Rectangle SelectionIndicator, in Grid (195)
+                  opacity: 1 -> 0
+718             ScrollViewer, in Grid (717), removed with 396 elements inside it
+        718     Grid HeaderGrid, in Grid (717), added with 2 elements inside it
+        721     GridView itemGridView, in Grid (717), added with 893 elements inside it
+```
+
+- `--element 721 --side after` shows one element with its properties, and what changed inside it.
+  An element can have another number in each snapshot, so `--side` says which one you mean.
+- `--changes added` lists every added element, also those inside another added one. It also accepts
+  `removed`, `properties`, `moved`, `reordered`, `replaced`, or several of them with commas.
+- **Moved** elements are inside another element than before. **Reordered** ones have another place
+  among the elements next to them, such as the items of a list that scrolled.
+- **Replaced** means that the same type is at the same place, but it is another object. A control,
+  such as a `ListViewItem`, was then created again. WinUI also replaces the objects of other
+  elements, such as a `Grid` or `TextBlock`, while they stay on the screen.
+- `--family composition` compares the visuals.
+
 ## Choose a view
 
 | View | Question it answers | Options |
@@ -327,7 +415,7 @@ All of them accept `--limit`, `--offset`, `--max-bytes`, and `--json` like the
 
 ## Allow WinUI Profiler
 
-These views use WinUI Profiler, a tool from the
+The commands on this page use WinUI Profiler, a tool from the
 [WinUI repository](https://github.com/microsoft/microsoft-ui-xaml/tree/main/tools/WinUIProfiler).
 winapp asks before the first use, then downloads its source code and builds it. That takes about
 half a minute and needs Git and the .NET SDK 10.0.403 or a later 10.0 version. The other views of
@@ -355,16 +443,16 @@ To use a profiler you built yourself, set `WINAPP_PROFILER_DIR` to the folder wi
 
 ## Share a recording
 
-All of these views except those of snapshots read `trace.etl`. The first of them keeps the result
-in the recording's `profiler` folder. That takes a few seconds; later questions use the folder.
-winapp creates it again when you delete it.
+The first command on this page that reads `trace.etl` keeps the result in the recording's `profiler`
+folder. That takes a few seconds; later ones use the folder. winapp creates it again when you
+delete it. The views of snapshots don't need it.
 
 To let someone else look at a recording, send `capture.json` and the folders `profiler` and
-`snapshots` without `trace.etl`. The views on this page work on the copy, `waits` only for what you
-already asked about. Look through it first: like `trace.etl`, the `profiler`
-folder contains texts from your app, such as labels, item names, and text typed into text boxes, and
-the names of the folders your app and its DLLs were in. The answers of `waits` also name other
-programs the app waited for. Snapshots contain the labels and item names, too.
+`snapshots` without `trace.etl`. The views on this page and `perf compare` work on the copy, `waits`
+only for what you already asked about. Look through it first: like `trace.etl`,
+the `profiler` folder contains texts from your app, such as labels, item names, and text typed into
+text boxes, and the names of the folders your app and its DLLs were in. The answers of `waits` also
+name other programs the app waited for. Snapshots contain the labels and item names, too.
 
 ## Troubleshooting
 
@@ -379,5 +467,7 @@ programs the app waited for. Snapshots contain the labels and item names, too.
 | The answer says that events are missing | The recording lost events or has more than WinUI Profiler keeps. Record a shorter scenario |
 | `tree` doesn't show an element you see in your code | It didn't exist when the snapshot was taken, for example because it is on another page. Open that page and take another snapshot |
 | An element's type is `IUIElementOverrides` | It is a class of your app. Give it an `x:Name` to recognize it |
+| `perf compare` shows a difference although nothing changed | Launch times differ from run to run. Record each side several times and use `--before` and `--after` |
+| `perf compare` says that two snapshots are from different runs | After a restart all elements are new. Take both snapshots while the same app keeps running |
 | `perf snapshot` says that the app runs as administrator | Run winapp as administrator too, or start the app without administrator rights |
 | "WinUI Profiler could not be built" | The message names what is missing. Install it and run the command again |

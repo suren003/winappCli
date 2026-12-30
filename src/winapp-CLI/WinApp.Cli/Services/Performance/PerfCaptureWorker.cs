@@ -230,6 +230,7 @@ internal sealed class PerfCaptureWorker : IDisposable
                 }
                 target = request.Target.Open();
                 capture.Target = request.Target;
+                capture.ProcessName = target.ProcessName;
                 registration = registration with { Target = request.Target };
                 SaveRegistration();
                 capture.Launcher = request.Launcher;
