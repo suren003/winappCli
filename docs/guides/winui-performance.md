@@ -74,7 +74,7 @@ If a worker disappears, status reports failure rather than success. A later
 `stop` attempts cleanup only when the recorded process and ETW session identities
 still match. Unknown loss remains unknown after recovery.
 
-`perf start` records without administrator rights. Add `--mode elevated` to record
+`perf start --app` records without administrator rights. Add `--mode elevated` to record
 window focus changes as well,
 [`--stacks all`](#record-functions-dll-loads-and-hard-page-faults) to record
 functions, or [`--waits`](#record-where-threads-wait) to also record waits. Windows then
@@ -127,6 +127,36 @@ If an elevated recorder is terminated unexpectedly, its recording keeps running
 until its size limit, the next elevated recording, or until you stop it from an
 administrator terminal with `logman stop WinApp-Perf-<capture-id> -ets`.
 
+## Record the launch of an app without its project
+
+```powershell
+winapp perf start --launch .\publish\MyApp.exe --output .\traces\startup
+winapp perf start --launch "Contoso.MyApp_8wekyb3d8bbwe!App" --output .\traces\startup
+```
+
+`--launch` starts an app and records it from the start. Give the path of the app's
+`.exe`, or the app ID of an installed app. `winapp devtools list --installed` shows the
+[app IDs of installed WinUI apps](devtools-advanced.md#find-the-app-id-of-an-installed-app).
+
+Windows shows one administrator approval (UAC) prompt for the recorder; the app runs
+unelevated under your account, unless you start an `.exe` from an administrator terminal.
+If you decline the prompt, the app isn't started. The
+[rules for the output directory](#record-startup-layout) apply. To record without
+approval, add `--mode attach`. The recording then starts just after the app, and can miss
+its first moments.
+
+- `--args` passes arguments to the app. Use `=` if they start with a dash:
+  `--args="--page Settings"`.
+- `--working-directory` sets the folder in which an `.exe` starts. The default is the
+  current folder.
+- Give the app's own `.exe`, not a program that starts it.
+- If only one copy of the app can run, close it first. If an installed app is already
+  running, winapp records it without its launch and says so.
+
+The other options of `perf start`, such as
+[`--stacks all`](#record-functions-dll-loads-and-hard-page-faults), work as for a running
+app.
+
 ## Record functions, DLL loads, and hard page faults
 
 ```powershell
@@ -154,8 +184,8 @@ recording short. Recording functions also slows the app down a little. Compare
 times between recordings without `all`, and use `all` to find the cause.
 
 Windows allows only a few recordings of this kind at once, including those of other
-tools such as Windows Performance Recorder. If it refuses, `run` fails before the app
-starts. End another recording and try again.
+tools such as Windows Performance Recorder. If it refuses, winapp doesn't start your app.
+End another recording and try again.
 
 ## Record where threads wait
 
@@ -209,7 +239,7 @@ With `--json`, intervals are in `windowExperience.responseDelays`, longest first
 
 `responseDelayCount` covers all intervals overlapping the range; `responseDelaysOmitted` reports those outside the preview or removed to fit `--max-bytes`. Narrow the range to inspect omitted intervals. If `byteBudgetLimited` is true, increasing `--max-bytes` can restore preview entries. The interval preview is separate from the detailed summary rows and their `nextOffset`.
 
-Window experience also reports the first top-level window, visible and responsive observations in the selected range. For `run --profile`, observations begin when the recorder binds to the launched process. The default attach mode can miss early startup; elevated mode starts recording before launch. For `perf start`, the app is already running: first observations after capture readiness are not startup timings.
+Window experience also reports the first top-level window, visible and responsive observations in the selected range. For `run --profile` and `perf start --launch`, observations begin when the recorder binds to the launched process. Attach mode can miss early startup; elevated mode starts recording before launch. For `perf start --app`, the app is already running: first observations after capture readiness are not startup timings.
 
 Every 250 ms, winapp checks at most one visible top-level window owned by the target PID with a 100 ms `SendMessageTimeout(WM_NULL)` probe, rotating between windows. A timeout starts a delay even if the window has not responded since recording began; a successful probe ends it. These sampled boundaries are not exact freeze boundaries, a Windows hang verdict, or click-to-display latency. Short delays can be missed, so zero observed delays does not prove smoothness. Probe failures such as access denied are separate from timeouts and make affected ranges partial, including a failure that began before the selected range.
 

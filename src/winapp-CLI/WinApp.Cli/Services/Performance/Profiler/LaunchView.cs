@@ -16,7 +16,8 @@ internal static class LaunchView
         if (!IsRecorded(capture))
         {
             throw new InvalidDataException("This recording began after the app had started, so it has no launch. " +
-                "Record one with: winapp run <app> --profile <new folder> --profile-mode elevated");
+                "Record one with 'winapp run <app> --profile <new folder> --profile-mode elevated', " +
+                "or without the app's project with 'winapp perf start --launch <exe or app ID> --output <new folder>'.");
         }
     }
 

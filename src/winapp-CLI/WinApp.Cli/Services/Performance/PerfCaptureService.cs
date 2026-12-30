@@ -155,11 +155,16 @@ internal sealed class PerfCaptureService(IWinappDirectoryService directories, IA
         CancellationToken token, PerfProcessIdentity? launcher = null) =>
         PerfControlChannel.SendAsync(registration, new(registration.Credential, "arm", Scope: scope, Launcher: launcher), token);
 
+    internal const string EndedBeforeStart =
+        "The recording ended before the app had started. Try again, with a longer duration if you set a short one.";
+
     /// <summary>Connects a capture to its app. Pass the launcher only if it started this app.</summary>
     public static Task<PerfCaptureDocument> BindAsync(PerfControlRegistration registration, PerfProcessIdentity target,
         string startupCoverage, bool debugger, CancellationToken token, PerfProcessIdentity? launcher = null) =>
-        PerfControlChannel.SendAsync(registration, new(registration.Credential, "bind", target,
-            StartupCoverage: startupCoverage, DebuggerAttached: debugger, Launcher: launcher), token);
+        ReadFinalCapture(registration, "status") is not null
+            ? throw new InvalidOperationException(EndedBeforeStart)
+            : PerfControlChannel.SendAsync(registration, new(registration.Credential, "bind", target,
+                StartupCoverage: startupCoverage, DebuggerAttached: debugger, Launcher: launcher), token);
 
     public async Task<PerfCaptureDocument> ControlAsync(string id, string operation, string? name, CancellationToken token)
     {

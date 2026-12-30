@@ -530,7 +530,8 @@ function generate(schema) {
         L('  }');
       } else if (tsType(opt.def.valueType) === 'number') {
         L(`  if (options.${opt.propName} !== undefined) args.push('${opt.cliName}', options.${opt.propName}.toString());`);
-      } else if (cmdPathStr === 'devtools set-property' && opt.cliName === '--value') {
+      } else if ((cmdPathStr === 'devtools set-property' && opt.cliName === '--value')
+        || (cmdPathStr === 'perf start' && opt.cliName === '--args')) {
         // A literal beginning with "--" must not become another CLI option.
         L(`  if (options.${opt.propName} !== undefined) args.push('${opt.cliName}=' + options.${opt.propName});`);
       } else {

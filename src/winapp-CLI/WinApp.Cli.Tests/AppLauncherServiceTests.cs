@@ -4,6 +4,7 @@
 extern alias winappcli;
 
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Text;
 using WinApp.Cli.Services;
 using winappcli::Windows.Win32.System.Threading;
@@ -484,6 +485,30 @@ public class AppLauncherServiceTests
         finally
         {
             KillIfRunning(child!);
+        }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task LaunchExecutable_SuppressMode_ChildInheritsNoOtherHandle()
+    {
+        // A PowerShell pipeline leaves inheritable copies of its pipes in winapp besides its standard handles.
+        using var pipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
+        using var launched = _service.LaunchExecutable(
+            "cmd.exe", "/c ping 127.0.0.1 -n 60 > nul", null, LaunchStdioMode.Suppress);
+        try
+        {
+            pipe.DisposeLocalCopyOfClientHandle();
+            var read = pipe.ReadAsync(new byte[1].AsMemory()).AsTask();
+
+            Assert.AreSame(read, await Task.WhenAny(read, Task.Delay(TimeSpan.FromSeconds(10))),
+                "A script that captures winapp's output must not wait for the app that winapp started.");
+            Assert.AreEqual(0, await read);
+            Assert.IsFalse(launched.HasExited, "The app must still run, or this test proves nothing.");
+        }
+        finally
+        {
+            launched.Kill();
         }
     }
 

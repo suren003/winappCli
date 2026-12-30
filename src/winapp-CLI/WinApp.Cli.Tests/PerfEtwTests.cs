@@ -300,7 +300,7 @@ public sealed class PerfEtwTests
         public int StartCalls { get; private set; }
         public int EnableCalls { get; private set; }
         public int FlushCalls { get; private set; }
-        public int TargetPid { get; init; } = Environment.ProcessId;
+        public int TargetPid { get; set; } = Environment.ProcessId;
         public Func<Guid, bool>? RefuseProvider { get; set; }
         public List<Guid> EnabledProviders { get; } = [];
         public ulong EnabledHandle { get; private set; }

@@ -4,21 +4,24 @@
 using System.CommandLine;
 using System.Diagnostics;
 using Spectre.Console;
+using WinApp.Cli.Services;
 using WinApp.Cli.Services.Performance;
 
 namespace WinApp.Cli.Commands;
 
 internal sealed partial class PerfCommand
 {
-    private static Command CreateStart(PerfCaptureService service, IUiTargetResolver targetResolver, IAnsiConsole console)
+    private static Command CreateStart(PerfCaptureService service, IUiTargetResolver targetResolver, IAppLauncherService launcher, IAnsiConsole console)
     {
-        var start = new Command("start", "Start recording a running app in the background. Returns when the recording runs.");
-        var app = new Option<string>("--app", "-a") { Description = "Target WinUI 3 app (process name, window title, or PID).", Required = true };
+        var start = new Command("start", "Start recording an app in the background: a running app (--app), or one that winapp starts (--launch). Returns when the recording runs.");
+        var app = new Option<string>("--app", "-a") { Description = "Running WinUI 3 app to record (process name, window title, or PID)." };
+        var launch = new Option<string>("--launch") { Description = "Start this app and record its launch. Give the path of its .exe, or the app ID of an installed app; 'winapp devtools list --installed' shows app IDs. Turns on --mode elevated, unless you set --mode attach.", HelpName = "exe or app ID" };
+        var arguments = new Option<string>("--args") { Description = "Command-line arguments for the app that --launch starts, for example --args=\"--page Settings\"." };
+        var workingDirectory = new Option<string>("--working-directory") { Description = "Folder in which --launch starts an .exe. Default: the current folder.", HelpName = "folder" };
         var output = new Option<string>("--output") { Description = "Empty capture directory to create.", Required = true };
         var mode = new Option<string>("--mode")
         {
-            Description = "'attach' (default) records without elevation. 'elevated' asks for administrator approval (UAC) for the recorder only. It also records window focus changes, and the names of other programs that open a window meanwhile.",
-            DefaultValueFactory = _ => PerfProfileModes.Attach,
+            Description = "'attach' (default with --app) records without elevation. With --launch, it can miss the first moments of the app. 'elevated' (default with --launch) asks for administrator approval (UAC) for the recorder only. It also records window focus changes, and the names of other programs that open a window meanwhile.",
         }.AcceptOnlyFromAmong(PerfProfileModes.Attach, PerfProfileModes.Elevated);
         var stacks = new Option<string>("--stacks")
         {
@@ -29,6 +32,9 @@ internal sealed partial class PerfCommand
         var duration = new Option<int>("--duration-sec") { Description = "Capture duration: 1-300 seconds.", DefaultValueFactory = _ => 30 };
         var size = new Option<int>("--max-size-mib") { Description = "Maximum raw ETL size: 1-1024 MiB.", DefaultValueFactory = _ => 512 };
         start.Options.Add(app);
+        start.Options.Add(launch);
+        start.Options.Add(arguments);
+        start.Options.Add(workingDirectory);
         start.Options.Add(output);
         start.Options.Add(mode);
         start.Options.Add(stacks);
@@ -38,16 +44,70 @@ internal sealed partial class PerfCommand
         Configure(start);
         start.SetAction(async (parse, token) => await ExecuteAsync(parse, async () =>
         {
+            var json = parse.GetValue(WinAppRootCommand.JsonOption);
+            var directory = parse.GetRequiredValue(output);
+            if (parse.GetValue(launch) is { } appToStart)
+            {
+                if (parse.GetValue(app) is not null)
+                {
+                    throw new ArgumentException("Use either --app or --launch, not both.");
+                }
+                var (launchMode, launchOptions) = RecordingOptions(parse, mode, stacks, waits, PerfProfileModes.Elevated);
+                var target = PerfLaunchTarget.Find(appToStart, parse.GetValue(arguments), parse.GetValue(workingDirectory), launcher);
+                var started = await LaunchAsync(target, launcher, new(service, directory, DurationSec(parse, duration, launchOptions),
+                    parse.GetValue(size), launchMode, debugger: false, launchOptions), token);
+                if (!json)
+                {
+                    console.WriteLine(started.Launcher is null
+                        ? $"{target.Name} was already running (PID {started.Target?.Pid}), so its launch isn't in the recording. To record it, close the app first."
+                        : $"Started {target.Name} (PID {started.Target?.Pid}).");
+                }
+                PrintCapture(started, json, console, "start");
+                return 0;
+            }
+            if (parse.GetValue(arguments) is not null || parse.GetValue(workingDirectory) is not null)
+            {
+                throw new ArgumentException("--args and --working-directory only work together with --launch.");
+            }
+            var runningApp = parse.GetValue(app) ??
+                throw new ArgumentException("Choose the app to record: --app for a running app, or --launch to start one.");
             var (recordingMode, options) = RecordingOptions(parse, mode, stacks, waits);
-            var resolved = await targetResolver.ResolveProcessAsync(parse.GetRequiredValue(app), token);
-            using var target = Process.GetProcessById(resolved.ProcessId);
-            var identity = PerfProcessIdentity.Read(target);
-            var registration = await service.PrepareAsync(parse.GetRequiredValue(output), DurationSec(parse, duration, options), parse.GetValue(size), recordingMode, token, options);
+            var resolved = await targetResolver.ResolveProcessAsync(runningApp, token);
+            using var process = Process.GetProcessById(resolved.ProcessId);
+            var identity = PerfProcessIdentity.Read(process);
+            var registration = await service.PrepareAsync(directory, DurationSec(parse, duration, options), parse.GetValue(size), recordingMode, token, options);
             var capture = await PerfCaptureService.BindAsync(registration, identity, "attached; startup not recorded", false, token);
-            PrintCapture(capture, parse.GetValue(WinAppRootCommand.JsonOption), console, "start");
+            PrintCapture(capture, json, console, "start");
             return 0;
         }));
         return start;
+    }
+
+    private static async Task<PerfCaptureDocument> LaunchAsync(PerfLaunchTarget app, IAppLauncherService launcher, PerfRunCapture recording, CancellationToken token)
+    {
+        try
+        {
+            await recording.PrepareAsync(app.Scope, token);
+            var launchedAfter = DateTime.UtcNow;
+            using var process = app.Start(launcher);
+            await recording.BindAsync(process.ProcessId, launchedAfter, token);
+            token.ThrowIfCancellationRequested();
+            if (process.HasExited)
+            {
+                // .NET knows the exit code only of a process that it started itself.
+                throw app.Exited(app.Executable is null ? null : process.ExitCode);
+            }
+            if (recording.Error is { } error)
+            {
+                throw new InvalidOperationException($"{error} {app.Name} is still running (PID {process.ProcessId}).");
+            }
+            return recording.Capture!;
+        }
+        catch
+        {
+            await recording.StopAsync();
+            throw;
+        }
     }
 
     /// <summary>
@@ -55,7 +115,7 @@ internal sealed partial class PerfCommand
     /// others turn those on.
     /// </summary>
     internal static (string Mode, PerfRecordingOptions Options) RecordingOptions(ParseResult parse, Option<string> mode,
-        Option<string> stacks, Option<bool> waits)
+        Option<string> stacks, Option<bool> waits, string defaultMode = PerfProfileModes.Attach)
     {
         var options = new PerfRecordingOptions(parse.GetRequiredValue(stacks), parse.GetValue(waits));
         if (options.Waits && options.Stacks != PerfStackModes.All)
@@ -68,9 +128,9 @@ internal sealed partial class PerfCommand
         }
         if (options.Stacks != PerfStackModes.All)
         {
-            return (parse.GetRequiredValue(mode), options);
+            return (parse.GetValue(mode) ?? defaultMode, options);
         }
-        if (parse.GetResult(mode) is { Implicit: false } && parse.GetRequiredValue(mode) != PerfProfileModes.Elevated)
+        if (parse.GetResult(mode) is { Implicit: false } && parse.GetValue(mode) != PerfProfileModes.Elevated)
         {
             var reason = options.Waits ? waits.Name : $"{stacks.Name} all";
             throw new ArgumentException($"{reason} needs an elevated recording. Leave out {mode.Name}, or use {mode.Name} elevated.");

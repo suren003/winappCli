@@ -105,6 +105,10 @@ internal static class OutlivingProcess
         {
             command.Append(' ').Append(WindowsCommandLine.EscapeArgument(argument));
         }
+        if (startInfo.Arguments.Length > 0)
+        {
+            command.Append(' ').Append(startInfo.Arguments);
+        }
 
         // CreateProcessW may write to its command line, including the terminating NUL.
         var commandLine = command.Append('\0').ToString().ToCharArray();

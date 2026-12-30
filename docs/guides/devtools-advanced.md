@@ -109,7 +109,9 @@ Microsoft.WinUI3ControlsGallery_8wekyb3d8bbwe!App  WinUI 3 Gallery  2.9.3.0
 ```
 
 Each line shows an app's ID (AUMID), name and version. Start an app by its ID with
-`start shell:AppsFolder\<app ID>`.
+`start shell:AppsFolder\<app ID>`, or
+[record its launch](winui-performance.md#record-the-launch-of-an-app-without-its-project)
+with `winapp perf start --launch <app ID>`.
 
 The list contains the packaged WinUI 3 apps in your Start menu, running or not. A package
 counts when it uses the Windows App SDK runtime or contains its own copy of WinUI 3.

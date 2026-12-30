@@ -143,10 +143,10 @@ test('run without devtools leaves the mode to winapp', async () => {
 });
 
 test('generated perf inputs retain the native required-option contract', () => {
-  const requiresApp: {} extends Pick<PerfStartOptions, 'app'> ? false : true = true;
+  const requiresApp: {} extends Pick<PerfStartOptions, 'app' | 'launch'> ? false : true = false;
   const requiresOutput: {} extends Pick<PerfStartOptions, 'output'> ? false : true = true;
   const requiresMarker: {} extends Pick<PerfMarkOptions, 'name'> ? false : true = true;
-  assert.deepEqual([requiresApp, requiresOutput, requiresMarker], [true, true, true]);
+  assert.deepEqual([requiresApp, requiresOutput, requiresMarker], [false, true, true]);
 });
 
 test('profile settings reach winapp before app arguments and preserve detached JSON readiness', async () => {
@@ -196,6 +196,15 @@ test('perf start preserves process names and window titles as one app argument',
     state.calls.map((args) => args[args.indexOf('--app') + 1]),
     selectors
   );
+});
+
+test('perf start keeps the arguments of the app it launches apart from its own options', async () => {
+  const state = captureSpawnArgs();
+  await perfStart({ launch: 'C:\\my app\\App.exe', args: '--json', workingDirectory: 'C:\\my app', output: 'trace folder' });
+  const argv = state.calls[0];
+  assert.equal(argv[argv.indexOf('--launch') + 1], 'C:\\my app\\App.exe');
+  assert.equal(argv[argv.indexOf('--working-directory') + 1], 'C:\\my app');
+  assert.ok(argv.includes('--args=--json') && !argv.includes('--json'));
 });
 
 test('partial JSON perf queries return bounded evidence and preserve the nonzero exit code', async () => {

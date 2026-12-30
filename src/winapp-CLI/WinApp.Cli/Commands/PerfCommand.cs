@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Spectre.Console;
 using WinApp.Cli.Helpers;
+using WinApp.Cli.Services;
 using WinApp.Cli.Services.Performance;
 using WinApp.Cli.Services.Performance.Profiler;
 
@@ -15,8 +16,8 @@ internal sealed partial class PerfCommand : Command, IShortDescription
 {
     public string ShortDescription => "Record WinUI timings, GC context, and process counters";
 
-    public PerfCommand(PerfCaptureService service, ProfilerQuery profiler, IUiTargetResolver targetResolver, IAnsiConsole console)
-        : base("perf", "Record a WinUI 3 app's ETW events, app-side composition activity, and process resource counters, then query compact offline performance evidence. Recording a running app needs no elevation; recording functions (--stacks all) or waits (--waits) does. The recorded trace.etl holds texts from the app, including what is typed into text boxes; elapsed timings are not CPU/GPU measurements or display latency.")
+    public PerfCommand(PerfCaptureService service, ProfilerQuery profiler, IUiTargetResolver targetResolver, IAppLauncherService launcher, IAnsiConsole console)
+        : base("perf", "Record a WinUI 3 app's ETW events, app-side composition activity, and process resource counters, then query compact offline performance evidence. Recording a running app needs no elevation; recording an app's launch (--launch), functions (--stacks all) or waits (--waits) does. The recorded trace.etl holds texts from the app, including what is typed into text boxes; elapsed timings are not CPU/GPU measurements or display latency.")
     {
         Options.Add(WinAppRootCommand.JsonOption);
         SetAction(parse =>
@@ -25,7 +26,7 @@ internal sealed partial class PerfCommand : Command, IShortDescription
                 "Choose a perf operation: start, status, mark, stop, or analyze.");
             return 1;
         });
-        Subcommands.Add(CreateStart(service, targetResolver, console));
+        Subcommands.Add(CreateStart(service, targetResolver, launcher, console));
 
         foreach (var operation in new[] { "status", "mark", "stop" })
         {

@@ -18,6 +18,9 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
    `Profile.StartupCoverage`; see the guide's
    [startup workflow](https://github.com/microsoft/WinAppCli/blob/main/docs/guides/winui-performance.md#record-startup-layout).
    Do not add startup delays or replace a generated `Main`.
+   To record the launch of an app without its project, use
+   `winapp perf start --launch <exe path or app ID> --output <empty-directory> --json`,
+   which shows the same prompt. `winapp devtools list --installed --json` lists app IDs.
    Only when you need to know which C++ or C# functions ran or which DLLs were loaded,
    add `--profile-stacks all` to `run` or `--stacks all` to `perf start`. This also shows
    one UAC prompt and records about 10 MB per second, so record about 10 seconds.
@@ -75,12 +78,12 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
 
 ## Guardrails
 
-- Record elevated only for startup (`--profile-mode elevated`), functions
+- Record elevated only for startup (`--profile-mode elevated`, `--launch`), functions
   (`--profile-stacks all`, `--stacks all`), or waits (`--profile-waits`, `--waits`), and
   tell the user to expect a UAC prompt. If they decline it, do not retry; fall back to
-  the default attach mode and say that early startup may be missing, or that no functions
-  or waits were recorded. Otherwise never elevate, change tracing ACLs, or modify app
-  code to make capture work.
+  attach mode (the default, or `--mode attach` with `--launch`) and say that early startup
+  may be missing, or that no functions or waits were recorded. Otherwise never elevate,
+  change tracing ACLs, or modify app code to make capture work.
 - Recording is local only. Do not combine `run --profile` with `--on sandbox`;
   see the guide for the supported launch and recording commands.
 - Readiness is not decoded coverage. Missing events are inconclusive.
@@ -111,7 +114,7 @@ description: Investigate slow WinUI 3 launch, layout, scrolling and virtualizati
   `directCompositionProvider` before interpreting missing events.
 - Call trees are instrumented operation scopes, not CPU stacks or visual trees.
   Keep exclusive scope time distinct from element self time.
-- Window `response-delayed` means a visible window did not answer the sampled 100 ms `WM_NULL` probe, including a first probe. Interval bounds are sampled, not exact freeze or click-to-display times. `recovered` refers to a recorded successful response, not displayed pixels; `observedFromMs`/`observedToMs` preserve full boundaries when the selected range clips them. For `perf start`, first observed/visible/responsive values begin at attach readiness, not startup.
+- Window `response-delayed` means a visible window did not answer the sampled 100 ms `WM_NULL` probe, including a first probe. Interval bounds are sampled, not exact freeze or click-to-display times. `recovered` refers to a recorded successful response, not displayed pixels; `observedFromMs`/`observedToMs` preserve full boundaries when the selected range clips them. For `perf start --app`, first observed/visible/responsive values begin at attach readiness, not startup.
 - GC is requested by default but may be unavailable. Check `gcCoverage` separately;
   missing events are not zero pauses. Background GC duration is not suspension time,
   and overlapping runtime suspension is not proof that GC blocked the native UI.

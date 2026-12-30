@@ -204,6 +204,7 @@ internal sealed class PerfRunCapture(PerfCaptureService service, string director
     public bool Debugger { get; } = debugger;
     public bool Elevated { get; } = mode == PerfProfileModes.Elevated;
     public string? Error { get; private set; }
+    public PerfCaptureDocument? Capture => capture;
     public RunProfileResult Result => new(CaptureId, Directory, Error is not null ? "failed" : capture?.State ?? "starting",
         capture?.StartupCoverage ?? "unknown", Error,
         capture is null ? null : [.. capture.Warnings, .. capture.ProviderStates.Where(p => p.Error is not null).Select(p => p.Error!)]);

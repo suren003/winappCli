@@ -41,6 +41,9 @@ Three quarters of the frame went into measuring 314 elements. A step's time leav
 steps inside it, so the rows add up to the whole frame. They are elapsed time on the UI
 thread, not CPU time. To see which functions ran, [record them too](#find-the-functions-that-use-the-cpu).
 
+You don't have the project of the app? Record its launch with
+[`winapp perf start --launch`](winui-performance.md#record-the-launch-of-an-app-without-its-project).
+
 The recorder, its limits, markers, and time ranges are described in
 [Find expensive WinUI parsing, layout, rendering, and GC context](winui-performance.md).
 
@@ -214,7 +217,7 @@ their path.
 
 | View | Question it answers | Options |
 |---|---|---|
-| `launch` | Which step of the launch took longest? Needs `--profile-mode elevated`, which records from the start | |
+| `launch` | Which step of the launch took longest? Needs `run --profile-mode elevated` or `perf start --launch`, which record from the start | |
 | `explain` | Which frames and regions took longest, and where did the time of one go? | `--id`, `--min-frame-ms`, `--symbols`, `--symbol-path` |
 | `cpu` | Which functions used the CPU, who called them, and what did they call? Needs `--profile-stacks all` | `--id`, `--thread`, `--sort`, `--filter`, `--depth`, `--symbols`, `--symbol-path` |
 | `waits` | Where did a thread wait, for how long, and for what? Needs `--profile-waits` | `--id`, `--thread`, `--symbols`, `--symbol-path` |
@@ -274,7 +277,7 @@ app and its DLLs were in. The answers of `waits` also name other programs the ap
 
 | Problem | Action |
 |---|---|
-| `launch` says the recording doesn't have the launch | Record with `winapp run --profile <folder> --profile-mode elevated`. Attaching to a running app can't show how it started |
+| `launch` says the recording doesn't have the launch | Record with `winapp run --profile <folder> --profile-mode elevated` or `winapp perf start --launch`. Attaching to a running app can't show how it started |
 | A launch step is listed under "Not in this recording" | The app didn't reach it before the recording ended, or its WinUI version doesn't report it |
 | `explain --id` says that a frame was already running | The recording began in the middle of that frame. Choose another one |
 | `cpu` or `dlls` says that nothing was recorded | Record again with `--profile-stacks all` |

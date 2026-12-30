@@ -18,8 +18,8 @@ winapp config set perf.profiler allow
 
 ## Slow launch
 
-Only a recording made with `winapp run <project> --profile <folder> --profile-mode elevated` has the
-launch. Stop it before you analyze.
+Only a recording made with `winapp run <project> --profile <folder> --profile-mode elevated` or
+`winapp perf start --launch <exe or app ID> --output <folder>` has the launch. Stop it before you analyze.
 
 ```powershell
 winapp perf analyze .\traces\startup --view launch --json

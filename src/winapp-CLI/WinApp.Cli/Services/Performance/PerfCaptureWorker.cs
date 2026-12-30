@@ -224,6 +224,10 @@ internal sealed class PerfCaptureWorker : IDisposable
                 {
                     throw new InvalidOperationException("A capture can bind to exactly one target process.");
                 }
+                if (capture.State == "stopping")
+                {
+                    throw new InvalidOperationException(PerfCaptureService.EndedBeforeStart);
+                }
                 target = request.Target.Open();
                 capture.Target = request.Target;
                 registration = registration with { Target = request.Target };

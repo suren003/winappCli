@@ -637,7 +637,7 @@ public class PerfCommandTests : BaseCommandTests
     [DataRow("--app", "Benchmark")]
     [DataRow("--app", "WinUI Performance Lab")]
     [DataRow("-a", "WinUIBenchmarkApp")]
-    public void PerfStartAcceptsRequiredAppSelector(string option, string selector)
+    public void PerfStartAcceptsAppSelector(string option, string selector)
     {
         var command = GetRequiredService<PerfCommand>().Subcommands.Single(c => c.Name == "start");
         var app = command.Options.OfType<Option<string>>().Single(o => o.Name == "--app");
