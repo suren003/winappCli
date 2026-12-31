@@ -67,7 +67,7 @@ winapp perf start --launch C:\path\MyApp.exe --stacks all --output .\rec2
 
 For an installed app, use its app ID instead of the path. `winapp devtools list --installed` shows the IDs.
 
-Or record an app that already runs:
+Or record an app that already runs. For `MyApp`, use its process name, window title or process ID:
 
 ```powershell
 winapp perf start --app MyApp --output .\rec3
@@ -79,9 +79,11 @@ Or let winapp build and start your project:
 winapp run C:\path\MyProject --profile .\rec4 --profile-mode elevated
 ```
 
-Each of them records for 30 seconds. Keep the app open until then. For another time, add `--duration-sec 60` to
-`perf start` or `--profile-duration-sec 60` to `winapp run`. To end `perf start` earlier, run the
-`winapp perf stop` line that it prints.
+Each of them records for 30 seconds. Use the app during that time, and keep it open until the end. Then look at the
+recording as in step 3, for example with `winapp perf analyze .\rec2 --view explain`.
+
+To record longer, add `--duration-sec 60` to `perf start` or `--profile-duration-sec 60` to `winapp run`. To end
+`perf start` earlier, run the `winapp perf stop` line that it prints.
 
 ### See what changed in the app
 
