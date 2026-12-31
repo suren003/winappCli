@@ -33,13 +33,15 @@ In a new PowerShell window, run `cd $HOME\winappCli` and the `Set-Alias` line ag
 
 ## 2. Record an app
 
-Start with a sample from this repo. winapp builds it, starts it and records it:
+Start with a sample from this repo. winapp builds it, starts it and records it for 30 seconds:
 
 ```powershell
 winapp run .\samples\winui-unpackaged-app --profile .\rec1 --profile-mode elevated --profile-stacks all
 ```
 
-Click the button in the app a few times, then close the app.
+The first time, it takes about two minutes until the app opens, because winapp downloads the app's packages.
+Click the button in the app a few times. When the app has been open for 30 seconds, close it. If you close it
+earlier, the recording still works, but winapp says that it may be incomplete.
 
 ## 3. Look at the recording
 
@@ -51,29 +53,48 @@ winapp perf open .\rec1
 ```
 
 - `launch`: where the launch spent its time
-- `explain`: what each frame spent its time on
+- `explain`: what each frame spent its time on. For now, this needs an app with Windows App SDK 2.0 or later. The
+  sample has 1.8, so its list is empty.
 - `cpu`: which functions used the CPU
 - `perf open`: the recording in the profiler's window
 
 ## 4. Use your own app
 
-Record its launch, an app that already runs, or a project that winapp builds and starts:
+Record its launch:
 
 ```powershell
 winapp perf start --launch C:\path\MyApp.exe --stacks all --output .\rec2
+```
+
+For an installed app, use its app ID instead of the path. `winapp devtools list --installed` shows the IDs.
+
+Or record an app that already runs:
+
+```powershell
 winapp perf start --app MyApp --output .\rec3
+```
+
+Or let winapp build and start your project:
+
+```powershell
 winapp run C:\path\MyProject --profile .\rec4 --profile-mode elevated
 ```
 
-- `perf start` records for 30 seconds. Keep the app open until then, or end the recording earlier with the
-  `winapp perf stop` line that the command prints.
-- `winapp run` records until you close the app.
-- For an installed app, use its app ID instead of the path. `winapp devtools list --installed` shows the IDs.
+Each of them records for 30 seconds. Keep the app open until then. For another time, add `--duration-sec 60` to
+`perf start` or `--profile-duration-sec 60` to `winapp run`. To end `perf start` earlier, run the
+`winapp perf stop` line that it prints.
 
-Save the app's element tree, and see what changed between two moments:
+### See what changed in the app
+
+Save the app's element tree:
 
 ```powershell
 winapp perf snapshot --app MyApp --output .\before.json
+```
+
+Use the app, for example open another page. Then save the tree again and compare:
+
+```powershell
 winapp perf snapshot --app MyApp --output .\after.json
 winapp perf compare .\before.json .\after.json
 ```
