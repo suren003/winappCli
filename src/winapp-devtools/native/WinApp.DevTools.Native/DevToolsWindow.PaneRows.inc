@@ -73,7 +73,7 @@ static bool RowHasOriginLine(const DevToolsCardRow& r, const std::wstring& path)
     if (BindingLost(path) || LinkLost(path)) return true;
     if (r.authoredKind == L"literal") return false;
     if (!r.authored.empty() || !r.binding.empty()) return true;
-    return r.source == L"Binding";
+    return r.isBinding || r.source == L"Binding";
 }
 
 static const wchar_t* OriginChip(const DevToolsCardRow& r);
@@ -572,8 +572,9 @@ static void OnAppTreeChanged()
                   (unsigned long long)g_selWire);
     const InstanceHandle gone = g_selWire;
     StashCommentDraft();
-    // ShowPropsForNode below sees no selection change once g_selWire is 0, so clear the footer here.
+    // ShowPropsForNode below sees no selection change once g_selWire is 0, so clear the footer and filter here.
     SetStatusText(L"");
+    ClearPropFilter();
     g_selWire = 0;
     g_selectedWire = 0;
     LiveUnwatch();
@@ -694,7 +695,7 @@ static DevToolsCardRow* FindPropertyRow(std::vector<DevToolsCardRow>& rows, cons
 
 static void FillCombo(IInspectable* combo, const std::vector<std::wstring>& options)
 {
-    if (!combo || options.empty()) return;
+    if (!combo) return;
     void* ic = nullptr;
     if (FAILED(combo->QueryInterface(DevToolsIid<DevToolsXC::IItemsControl>(), &ic)) || !ic) return;
     IInspectable* raw = nullptr;
