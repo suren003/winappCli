@@ -1,3 +1,94 @@
+# WinUI Profiler in winapp: preview
+
+Find out with `winapp perf` why a WinUI 3 app starts slowly, drops frames or uses too much memory. This branch
+brings the functions of the [WinUI Profiler](https://github.com/microsoft/microsoft-ui-xaml/tree/main/tools/WinUIProfiler)
+to winapp. It is a preview on a fork, not an official winapp release.
+
+## What you need
+
+- Windows 11 on an x64 PC
+- [Git](https://git-scm.com/downloads/win)
+- The [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), version 10.0.403 or a later 10.0 version
+- Only for `perf open` and `perf snapshot`: Visual Studio 2022 or 2026 with the C++ tools for x64 and ARM64, and
+  the Windows SDK 10.0.26100
+
+## 1. Set up
+
+Open **PowerShell as administrator** and run:
+
+```powershell
+cd $HOME
+git clone -b perf-preview https://github.com/suren003/winappCli.git
+cd winappCli
+dotnet build src\winapp-CLI\WinApp.Cli -c Release
+Set-Alias winapp "$PWD\src\winapp-CLI\WinApp.Cli\bin\Release\net10.0-windows10.0.19041.0\win-x64\winapp.exe"
+winapp config set perf.profiler allow
+```
+
+The last line allows winapp to download the profiler's source code from microsoft/microsoft-ui-xaml and to build
+it. It does that once, when a command needs it. The first `perf analyze` then takes about half a minute longer,
+and the first `perf open` and the first `perf snapshot` about three minutes each.
+
+In a new PowerShell window, run `cd $HOME\winappCli` and the `Set-Alias` line again.
+
+## 2. Record an app
+
+Start with a sample from this repo. winapp builds it, starts it and records it:
+
+```powershell
+winapp run .\samples\winui-unpackaged-app --profile .\rec1 --profile-mode elevated --profile-stacks all
+```
+
+Click the button in the app a few times, then close the app.
+
+## 3. Look at the recording
+
+```powershell
+winapp perf analyze .\rec1 --view launch
+winapp perf analyze .\rec1 --view explain
+winapp perf analyze .\rec1 --view cpu
+winapp perf open .\rec1
+```
+
+- `launch`: where the launch spent its time
+- `explain`: what each frame spent its time on
+- `cpu`: which functions used the CPU
+- `perf open`: the recording in the profiler's window
+
+## 4. Use your own app
+
+Record its launch, an app that already runs, or a project that winapp builds and starts:
+
+```powershell
+winapp perf start --launch C:\path\MyApp.exe --stacks all --output .\rec2
+winapp perf start --app MyApp --output .\rec3
+winapp run C:\path\MyProject --profile .\rec4 --profile-mode elevated
+```
+
+- `perf start` records for 30 seconds. Keep the app open until then, or end the recording earlier with the
+  `winapp perf stop` line that the command prints.
+- `winapp run` records until you close the app.
+- For an installed app, use its app ID instead of the path. `winapp devtools list --installed` shows the IDs.
+
+Save the app's element tree, and see what changed between two moments:
+
+```powershell
+winapp perf snapshot --app MyApp --output .\before.json
+winapp perf snapshot --app MyApp --output .\after.json
+winapp perf compare .\before.json .\after.json
+```
+
+## More
+
+- [Explain a slow launch or frame](docs/guides/winui-profiler-views.md)
+- [Record and analyze an app](docs/guides/winui-performance.md)
+- To get a newer preview, run `git pull` and the `dotnet build` line again.
+- A recording has texts from the app, also what you type in it. With `--stacks all` or `--profile-stacks all` it
+  also has the names and command lines of all running programs. Think of that before you share one.
+
+---
+
+The rest of this page is winapp's own README.
 # WinApp CLI
 
 > [!IMPORTANT]
