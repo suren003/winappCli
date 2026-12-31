@@ -53,8 +53,7 @@ winapp perf open .\rec1
 ```
 
 - `launch`: where the launch spent its time
-- `explain`: what each frame spent its time on. For now, this needs an app with Windows App SDK 2.0 or later. The
-  sample has 1.8, so its list is empty.
+- `explain`: what each frame spent its time on
 - `cpu`: which functions used the CPU
 - `perf open`: the recording in the profiler's window
 

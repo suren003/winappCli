@@ -28,7 +28,7 @@ internal sealed record ProfilerBuildRequest(string Stage, string Output, string 
 /// <summary>Builds the WinUI Profiler version this winapp works with from the public WinUI repository.</summary>
 internal static class ProfilerSourceBuild
 {
-    internal const string Revision = "d6f1de538c8ffe549dc1e2ca75e8398d97e9e1de";
+    internal const string Revision = "ed5555dbd2a2b11fd35234bbf521aa05f34120e8";
     private const string Repository = "https://github.com/microsoft/microsoft-ui-xaml.git";
     private const int ErrorLines = 15;
 
